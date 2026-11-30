@@ -74,7 +74,7 @@ body{font-size:13px}
 html,body{background:#080f1b!important;color:var(--text);font-family:var(--sans);font-size:14px}
 body{background-image:radial-gradient(ellipse at 48% -18%,rgba(16,185,129,.10),transparent 42%)}
 .auth-bg{display:none}
-.theme-toggle{top:auto!important;right:18px!important;bottom:18px!important;z-index:30!important;opacity:.55}
+.theme-toggle{top:auto!important;right:18px!important;bottom:18px!important;z-index:9999!important;opacity:1!important;pointer-events:auto!important}
 .dash-app{grid-template-columns:var(--dash-sidebar) minmax(0,1fr) var(--dash-rail);background:transparent}
 .dash-sidebar{background:#0a1421;border-right:1px solid var(--line);padding:25px 17px 34px;box-shadow:12px 0 35px rgba(0,0,0,.10)}
 .sb-brand{padding:5px 9px 23px;margin-bottom:20px;border-bottom:1px solid var(--line)}
@@ -235,6 +235,53 @@ body{background-image:radial-gradient(ellipse at 48% -18%,rgba(16,185,129,.10),t
 @media(max-width:900px){.fund-details-layout{grid-template-columns:1fr}.fund-side-card{position:static}}
 @media(max-width:650px){.fund-hero{padding:23px 20px}.fund-hero-art{width:90px;height:105px;transform:scale(.75);margin-right:-12px}.fund-hero-points{gap:7px 12px}.fund-asset-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.fund-asset-card{padding:12px;grid-template-columns:36px 1fr 12px;gap:7px 9px}.fund-asset-logo{width:36px;height:36px}.fund-asset-logo img{width:22px;height:22px}.fund-details-card,.fund-side-card{padding:15px}.fund-selected-status{font-size:7px}.plan-card p{min-height:0}}
 @media(max-width:390px){.fund-hero-art{display:none}.fund-asset-grid{grid-template-columns:1fr 1fr}.fund-asset-card{grid-template-columns:32px 1fr 10px;padding:10px}.fund-asset-logo{width:32px;height:32px}.fund-asset-logo img{width:20px;height:20px}.fund-asset-info strong{font-size:11px}.fund-asset-network{font-size:8px}.plan-modal-actions{flex-direction:column-reverse}.plan-modal-actions .btn{width:100%}}
+
+/* Dashboard theme switch: ensure both themes are visibly applied. */
+html,body{background:var(--bg)!important;color:var(--text)}
+body{background-image:radial-gradient(ellipse at 48% -18%,rgba(16,185,129,.08),transparent 42%)}
+html[data-theme="light"] body{background-image:radial-gradient(ellipse at 48% -18%,rgba(16,185,129,.06),transparent 42%)}
+html[data-theme="light"] .dash-sidebar,
+html[data-theme="light"] .dash-rail,
+html[data-theme="light"] .dash-topbar,
+html[data-theme="light"] .mobile-nav{background:var(--bg-2);color:var(--text);border-color:var(--line)}
+html[data-theme="light"] .sb-user,
+html[data-theme="light"] .sb-balance,
+html[data-theme="light"] .overview-hero-card,
+html[data-theme="light"] .section-card,
+html[data-theme="light"] .kpi,
+html[data-theme="light"] .rail-card,
+html[data-theme="light"] .wallet-card,
+html[data-theme="light"] .tc-card,
+html[data-theme="light"] .form-card,
+html[data-theme="light"] .plan-card,
+html[data-theme="light"] .qa-tile,
+html[data-theme="light"] .link-wallet-card,
+html[data-theme="light"] .modal,
+html[data-theme="light"] .notif-panel,
+html[data-theme="light"] .profile-panel,
+html[data-theme="light"] .btn,
+html[data-theme="light"] .tab,
+html[data-theme="light"] .tb-icon-btn,
+html[data-theme="light"] .tb-user-chip{background:var(--panel-solid);color:var(--text);border-color:var(--line)}
+html[data-theme="light"] .overview-hero-card,
+html[data-theme="light"] .link-wallet-card{background:linear-gradient(135deg,rgba(8,127,91,.08),var(--panel-solid) 70%)}
+html[data-theme="light"] .sb-user,
+html[data-theme="light"] .sb-balance{background:var(--panel)}
+html[data-theme="light"] .sb-link,
+html[data-theme="light"] .sb-sub-link,
+html[data-theme="light"] .mobile-nav button{color:var(--text-dim)}
+html[data-theme="light"] .sb-link.active,
+html[data-theme="light"] .sb-sub-link.active{background:rgba(8,127,91,.10);color:var(--text)}
+html[data-theme="light"] .tb-title,
+html[data-theme="light"] .dash-greeting h1,
+html[data-theme="light"] .sb-user .name,
+html[data-theme="light"] .tb-user-chip .name{color:var(--text)}
+html[data-theme="light"] .dash-greeting .date,
+html[data-theme="light"] .tb-eyebrow,
+html[data-theme="light"] .ohc-sub,
+html[data-theme="light"] .kpi-sub,
+html[data-theme="light"] .muted{color:var(--text-dim)}
+html[data-theme="light"] .theme-toggle{z-index:9999!important;opacity:1!important}
 </style>
 </head>
 <body>
