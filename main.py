@@ -1,14 +1,17 @@
-from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Numeric, ForeignKey, func, or_
+from sqlalchemy import create_engine, Column, Integer, BigInteger, String, Float, DateTime, Numeric, ForeignKey, LargeBinary, UniqueConstraint, Boolean, func, or_
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from sqlalchemy.exc import IntegrityError
 from passlib.context import CryptContext
 from jose import jwt
 from datetime import datetime, timezone
+from decimal import Decimal
+import math
 from urllib.request import Request as URLRequest, urlopen
 import ipaddress
 import json
@@ -74,6 +77,33 @@ class FundingRequest(Base):
     note = Column(String(160))
     status = Column(String(32), nullable=False, default="pending_review")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(40), nullable=False, default="account")
+    title = Column(String(160), nullable=False)
+    body = Column(String(1000), nullable=False)
+    read = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class DepositSubmission(Base):
+    __tablename__ = "deposit_submissions"
+    __table_args__ = (UniqueConstraint("network", "txid", name="uq_deposit_network_txid"),)
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount_usd = Column(Numeric(14, 2), nullable=False)
+    crypto = Column(String(12), nullable=False)
+    network = Column(String(20), nullable=False)
+    txid = Column(String(200), nullable=False)
+    proof_filename = Column(String(255), nullable=False)
+    proof_content_type = Column(String(100), nullable=False)
+    proof_data = Column(LargeBinary, nullable=False)
+    status = Column(String(32), nullable=False, default="pending_review")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
 
 class LoanApplication(Base):
     __tablename__ = "loan_applications"
@@ -197,6 +227,96 @@ def get_db():
         yield db
     finally:
         db.close()
+
+def create_notification(db, user_id, title, body, kind="account"):
+    db.add(Notification(user_id=user_id, kind=kind, title=title, body=body, read=False))
+
+
+@app.get("/api/notifications")
+def list_notifications(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(Notification).filter(
+        Notification.user_id == user["id"]
+    ).order_by(Notification.created_at.desc(), Notification.id.desc()).limit(100).all()
+    return [{
+        "id": row.id, "kind": row.kind, "title": row.title, "body": row.body,
+        "read": bool(row.read),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
+
+
+@app.post("/api/notifications/read-all")
+def mark_all_notifications_read(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    db.query(Notification).filter(
+        Notification.user_id == user["id"],
+        Notification.read.is_(False)
+    ).update({"read": True}, synchronize_session=False)
+    db.commit()
+    return {"success": True}
+
+
+@app.post("/api/deposits/submit", status_code=201)
+async def submit_deposit(
+    amount_usd: float = Form(...),
+    crypto: str = Form(...),
+    network: str = Form(...),
+    txid: str = Form(...),
+    proof_file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if not math.isfinite(amount_usd) or amount_usd <= 0 or amount_usd > 100000000:
+        raise HTTPException(status_code=400, detail="Enter a valid deposit amount.")
+
+    allowed_networks = {
+        "BTC": {"Bitcoin"}, "ETH": {"ERC20"}, "USDT": {"TRC20"},
+        "USDC": {"ERC20"}, "SOL": {"Solana"}, "BNB": {"BEP20"}
+    }
+    crypto = (crypto or "").strip().upper()
+    network = (network or "").strip()
+    txid = (txid or "").strip()
+    if network not in allowed_networks.get(crypto, set()):
+        raise HTTPException(status_code=400, detail="The selected cryptocurrency and network do not match.")
+    if not txid or len(txid) > 200:
+        raise HTTPException(status_code=400, detail="Enter a valid transaction ID.")
+
+    content_type = (proof_file.content_type or "").split(";")[0].strip().lower()
+    allowed_image_types = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+    if content_type != "application/pdf" and content_type not in allowed_image_types:
+        raise HTTPException(status_code=400, detail="Upload a PDF, JPEG, PNG, GIF, or WebP image.")
+
+    proof_data = await proof_file.read(5 * 1024 * 1024 + 1)
+    if not proof_data:
+        raise HTTPException(status_code=400, detail="The payment proof file is empty.")
+    if len(proof_data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Payment proof must not exceed 5 MB.")
+
+    filename = (proof_file.filename or "payment-proof").replace("\\", "/").split("/")[-1]
+    filename = "".join(ch for ch in filename if ch.isprintable())[:255] or "payment-proof"
+    row = DepositSubmission(
+        user_id=user["id"],
+        amount_usd=Decimal(str(amount_usd)).quantize(Decimal("0.01")),
+        crypto=crypto, network=network, txid=txid,
+        proof_filename=filename, proof_content_type=content_type,
+        proof_data=proof_data, status="pending_review"
+    )
+    db.add(row)
+    create_notification(
+        db, user["id"], "Deposit submitted",
+        "Your deposit of $" + format(amount_usd, ",.2f") + " " + crypto + " is under review.",
+        "deposit"
+    )
+    try:
+        db.commit()
+        db.refresh(row)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This transaction ID has already been submitted on this network.")
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not save your deposit submission.")
+
+    return {"success": True, "id": row.id, "status": row.status, "message": "Deposit submitted for review."}
+
 
 # --- 6. API ROUTES ---
 @app.post("/api/auth/signup")
@@ -434,6 +554,7 @@ def create_funding_request(payload: FundingRequestInput, user: dict = Depends(ge
     row = FundingRequest(user_id=user["id"], amount_usd=payload.amount_usd,
                          method=method, note=note or None, status="pending_review")
     db.add(row)
+    create_notification(db, user["id"], "Funding request received", "Your funding request of $" + format(payload.amount_usd, ",.2f") + " is awaiting review.", "funding")
     db.commit()
     db.refresh(row)
     return {"id": row.id, "amount_usd": float(row.amount_usd), "method": row.method,
@@ -509,6 +630,7 @@ def submit_loan(payload: LoanApplicationInput, user: dict = Depends(get_current_
         status="pending_review"
     )
     db.add(row)
+    create_notification(db, user["id"], "Loan application received", "Your loan application for $" + format(payload.amount_usd, ",.2f") + " has been received and is awaiting review.", "loan")
     db.commit()
     db.refresh(row)
     return loan_to_dict(row)
@@ -532,6 +654,7 @@ def review_loan_application(loan_id: int, payload: LoanReviewInput, user: dict =
         raise HTTPException(status_code=404, detail="Loan application not found")
     row.status = status
     row.review_reason = payload.review_reason.strip() or None
+    create_notification(db, row.user_id, "Loan application updated", "Your loan application status is now " + status.replace("_", " ") + ".", "loan")
     db.commit()
     db.refresh(row)
     return loan_to_dict(row)
