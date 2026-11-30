@@ -677,10 +677,10 @@ async function submitDeposit(event){
     var response=await fetch("https://fargocapitol-backend.onrender.com/api/deposits/submit",{method:"POST",headers:{"Authorization":"Bearer "+token},body:formData});
     var result=await response.json().catch(function(){return {};});
     if(!response.ok)throw new Error(result.detail||"Unable to submit your deposit.");
+    await loadNotifications();
     if(message)message.textContent="Deposit submitted for review.";
     if(form)form.reset();
     updateDepositNetworks();
-    await loadNotifications();
     toast("Deposit submitted for review.");
   }catch(error){if(message)message.textContent=error.message||"Deposit submission failed.";}
   finally{if(button){button.disabled=false;button.textContent="Submit Deposit for Review";}}
