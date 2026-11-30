@@ -589,6 +589,7 @@ if(depositCryptoSelect)depositCryptoSelect.addEventListener("change",function(){
   var selectedButton=$('[data-coin="'+depositCryptoSelect.value+'"]',grid);
   if(selectedButton)selectedButton.click();
 });
+updateDepositNetworks();
 var txidHelpToggle=$("#txid-help-toggle");
 if(txidHelpToggle)txidHelpToggle.addEventListener("click",function(){
   var help=$("#txid-help-box");
