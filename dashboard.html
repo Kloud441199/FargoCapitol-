@@ -709,7 +709,7 @@ async function submitDeposit(event){
   var txid=$("#deposit-txid")&&$("#deposit-txid").value.trim();
   var fileInput=$("#deposit-proof"),file=fileInput&&fileInput.files&&fileInput.files[0];
   if(message)message.textContent="";
-  if(!amount||!Number.isFinite(Number(amount))||Number(amount)<=0||!crypto||!network||!txid||!file){if(message)message.textContent="Please complete every required field.";return;}
+  if(!amount||!Number.isFinite(Number(amount))||Number(amount)<1||!crypto||!network||!txid||!file){if(message)message.textContent="Enter a valid deposit amount of at least $1 and complete every required field.";return;}
   if(!(depositNetworkOptions[crypto]||[]).includes(network)){if(message)message.textContent="The selected cryptocurrency and network do not match.";return;}
   if(file.size>5*1024*1024){if(message)message.textContent="Payment proof must not exceed 5 MB.";return;}
   if(!(file.type==="application/pdf"||["image/jpeg","image/png","image/gif","image/webp"].includes(file.type))){if(message)message.textContent="Upload a PDF, JPEG, PNG, GIF, or WebP image.";return;}
