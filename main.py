@@ -105,6 +105,30 @@ class DepositSubmission(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class DepositWalletAddress(Base):
+    __tablename__ = "deposit_wallet_addresses"
+    __table_args__ = (UniqueConstraint("crypto", "network", name="uq_deposit_wallet_crypto_network"),)
+    id = Column(Integer, primary_key=True, index=True)
+    crypto = Column(String(12), nullable=False)
+    network = Column(String(20), nullable=False)
+    address = Column(String(255), nullable=False, default="")
+    is_active = Column(Boolean, nullable=False, default=False)
+    updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class DepositWalletAudit(Base):
+    __tablename__ = "deposit_wallet_audits"
+    id = Column(BigInteger, primary_key=True, index=True)
+    wallet_id = Column(Integer, ForeignKey("deposit_wallet_addresses.id", ondelete="CASCADE"), nullable=False, index=True)
+    admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    action = Column(String(24), nullable=False)
+    old_address = Column(String(255))
+    new_address = Column(String(255))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class LoanApplication(Base):
     __tablename__ = "loan_applications"
     
@@ -710,6 +734,128 @@ def list_admin_users(request: Request, db: Session = Depends(get_db)):
         }
         for user in users
     ]
+
+
+# --- ADMIN DEPOSIT WALLET MANAGEMENT ---
+WALLET_NETWORKS = {
+    "BTC": {"Bitcoin"},
+    "ETH": {"ERC20"},
+    "USDT": {"TRC20"},
+    "USDC": {"ERC20"},
+    "BNB": {"BEP20"},
+    "SOL": {"Solana"},
+}
+
+
+class DepositWalletInput(BaseModel):
+    crypto: str
+    network: str
+    address: str = Field(..., min_length=1, max_length=255)
+
+
+def require_admin(request: Request, db: Session):
+    authorization = request.headers.get("authorization", "")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        subject = payload.get("sub")
+        if not subject:
+            raise HTTPException(status_code=401, detail="Invalid authentication token")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired authentication token")
+    admin = db.query(User).filter(func.lower(User.email) == str(subject).lower()).first()
+    if not admin or admin.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    return admin
+
+
+def wallet_address_dict(row):
+    return {
+        "id": row.id, "crypto": row.crypto, "network": row.network,
+        "address": row.address, "is_active": bool(row.is_active),
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@app.get("/api/admin/deposit-wallets")
+def admin_list_deposit_wallets(request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    rows = db.query(DepositWalletAddress).order_by(DepositWalletAddress.crypto.asc()).all()
+    audits = db.query(DepositWalletAudit).order_by(DepositWalletAudit.created_at.desc()).limit(30).all()
+    return {
+        "wallets": [wallet_address_dict(row) for row in rows],
+        "audit": [{
+            "id": item.id, "wallet_id": item.wallet_id, "admin_user_id": item.admin_user_id,
+            "action": item.action, "old_address": item.old_address, "new_address": item.new_address,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+        } for item in audits],
+    }
+
+
+@app.put("/api/admin/deposit-wallets")
+def admin_save_deposit_wallet(payload: DepositWalletInput, request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    crypto = payload.crypto.strip().upper()
+    network = payload.network.strip()
+    address = payload.address.strip()
+    if crypto not in WALLET_NETWORKS or network not in WALLET_NETWORKS[crypto]:
+        raise HTTPException(status_code=400, detail="Unsupported asset/network combination")
+    if not address or any(ch.isspace() for ch in address):
+        raise HTTPException(status_code=400, detail="Enter a valid wallet address without spaces")
+    row = db.query(DepositWalletAddress).filter_by(crypto=crypto, network=network).first()
+    old_address = row.address if row else None
+    if row is None:
+        row = DepositWalletAddress(crypto=crypto, network=network, address=address, is_active=False, updated_by=admin.id)
+        db.add(row)
+        db.flush()
+        action = "created"
+    else:
+        changed = row.address != address
+        row.address = address
+        row.updated_by = admin.id
+        if changed:
+            row.is_active = False
+        action = "updated" if changed else "saved"
+    db.add(DepositWalletAudit(wallet_id=row.id, admin_user_id=admin.id, action=action,
+                              old_address=old_address, new_address=address))
+    db.commit()
+    db.refresh(row)
+    return {"success": True, "wallet": wallet_address_dict(row),
+            "message": "Address saved. It remains inactive until you activate it."}
+
+
+@app.post("/api/admin/deposit-wallets/{wallet_id}/activate")
+def admin_activate_deposit_wallet(wallet_id: int, request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    row = db.query(DepositWalletAddress).filter_by(id=wallet_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Wallet entry not found")
+    if not row.address.strip():
+        raise HTTPException(status_code=400, detail="Add an address before activating this wallet")
+    row.is_active = True
+    row.updated_by = admin.id
+    db.add(DepositWalletAudit(wallet_id=row.id, admin_user_id=admin.id, action="activated",
+                              old_address=row.address, new_address=row.address))
+    db.commit()
+    db.refresh(row)
+    return {"success": True, "wallet": wallet_address_dict(row)}
+
+
+@app.post("/api/admin/deposit-wallets/{wallet_id}/deactivate")
+def admin_deactivate_deposit_wallet(wallet_id: int, request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    row = db.query(DepositWalletAddress).filter_by(id=wallet_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Wallet entry not found")
+    row.is_active = False
+    row.updated_by = admin.id
+    db.add(DepositWalletAudit(wallet_id=row.id, admin_user_id=admin.id, action="deactivated",
+                              old_address=row.address, new_address=row.address))
+    db.commit()
+    db.refresh(row)
+    return {"success": True, "wallet": wallet_address_dict(row)}
 
 # --- 7. SERVE FRONTEND FILES ---
 from fastapi.responses import FileResponse
