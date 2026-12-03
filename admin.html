@@ -316,8 +316,8 @@
     <div id="deposit-review-status" class="log-line" role="status">[ LOADING DEPOSITS... ]</div>
     <div class="table-wrapper">
       <table class="wallet-table">
-        <thead><tr><th>ID / USER</th><th>AMOUNT</th><th>ASSET / NETWORK</th><th>TXID</th><th>PROOF</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
-        <tbody id="deposit-review-body"><tr><td colspan="7">[ LOADING... ]</td></tr></tbody>
+        <thead><tr><th>ID / USER</th><th>AMOUNT</th><th>ASSET / NETWORK</th><th>TXID</th><th>RECEIVING ADDRESS</th><th>PROOF</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+        <tbody id="deposit-review-body"><tr><td colspan="8">[ LOADING... ]</td></tr></tbody>
       </table>
     </div>
     <div class="log-line" style="margin-top:10px;">Only approve after independently confirming the transaction on the correct blockchain explorer, receiving address, asset, amount and confirmations. Approval credits the user's USD balance once.</div>
@@ -574,7 +574,7 @@
       if (!response.ok) throw new Error(data.detail || "Could not load deposits");
       body.textContent = "";
       if (!data.length) {
-        body.innerHTML = '<tr><td colspan="7">[ NO DEPOSIT SUBMISSIONS YET ]</td></tr>';
+        body.innerHTML = '<tr><td colspan="8">[ NO DEPOSIT SUBMISSIONS YET ]</td></tr>';
       }
       data.forEach(deposit => {
         const tr = document.createElement("tr");
@@ -583,6 +583,7 @@
           "$" + Number(deposit.amount_usd).toFixed(2),
           deposit.crypto + " / " + deposit.network,
           deposit.txid,
+          deposit.receiving_address || "[not recorded for older submission]",
           "",
           String(deposit.status || "").toUpperCase()
         ];
@@ -592,7 +593,7 @@
           if (index === 3) td.style.maxWidth = "180px";
           tr.appendChild(td);
         });
-        const proofCell = tr.children[4];
+        const proofCell = tr.children[5];
         const proof = document.createElement("button");
         proof.type = "button";
         proof.className = "action-btn";
@@ -675,7 +676,7 @@
       status.textContent = "[ " + data.length + " DEPOSIT RECORD(S) ]";
     } catch (error) {
       status.textContent = "[ ERROR ] " + error.message;
-      body.innerHTML = '<tr><td colspan="7">[ FAILED TO LOAD DEPOSITS ]</td></tr>';
+      body.innerHTML = '<tr><td colspan="8">[ FAILED TO LOAD DEPOSITS ]</td></tr>';
     }
   }
 
