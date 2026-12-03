@@ -9,7 +9,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
 from passlib.context import CryptContext
 from jose import jwt
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 import math
 from urllib.request import Request as URLRequest, urlopen
@@ -150,6 +150,50 @@ class DepositWalletAudit(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class ServicePlan(Base):
+    __tablename__ = "service_plans"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_name = Column(String(40), nullable=False)
+    allocation_amount = Column(Numeric(14, 2), nullable=False)
+    current_balance = Column(Numeric(14, 2), nullable=False)
+    term_days = Column(Integer, nullable=False)
+    company_fee_percent = Column(Numeric(5, 2), nullable=False, default=20)
+    starts_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    status = Column(String(24), nullable=False, default="active", index=True)
+    closed_at = Column(DateTime(timezone=True))
+    close_reason = Column(String(32))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class ServicePerformance(Base):
+    __tablename__ = "service_performance"
+    id = Column(BigInteger, primary_key=True, index=True)
+    plan_id = Column(BigInteger, ForeignKey("service_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    gross_result = Column(Numeric(14, 2), nullable=False)
+    fee_percent = Column(Numeric(5, 2), nullable=False)
+    company_fee = Column(Numeric(14, 2), nullable=False)
+    net_result = Column(Numeric(14, 2), nullable=False)
+    balance_before = Column(Numeric(14, 2), nullable=False)
+    balance_after = Column(Numeric(14, 2), nullable=False)
+    note = Column(String(1000))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class ServiceLedger(Base):
+    __tablename__ = "service_ledger"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_id = Column(BigInteger, ForeignKey("service_plans.id"), nullable=False, index=True)
+    entry_type = Column(String(32), nullable=False)
+    amount = Column(Numeric(14, 2), nullable=False)
+    fee_amount = Column(Numeric(14, 2), nullable=False, default=0)
+    balance_before = Column(Numeric(14, 2), nullable=False)
+    balance_after = Column(Numeric(14, 2), nullable=False)
+    description = Column(String(500))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class LoanApplication(Base):
     __tablename__ = "loan_applications"
     
@@ -246,6 +290,13 @@ class DepositReviewInput(BaseModel):
     action: str
     verified: bool = False
     review_reason: str = Field("", max_length=1000)
+
+class ServicePlanActivationInput(BaseModel):
+    plan_name: str
+class ServicePerformanceInput(BaseModel):
+    gross_result: float = Field(..., ge=-100000000, le=100000000)
+    fee_percent: float = Field(20, ge=0, le=100)
+    note: str = Field("", max_length=1000)
 
 class LoanApplicationInput(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=160)
@@ -743,6 +794,217 @@ def list_transactions(user: dict = Depends(get_current_user), db: Session = Depe
         "created_at": row.created_at.isoformat() if row.created_at else None,
     } for row in rows]
 
+
+# --- SERVICES / PLAN ALLOCATION ---
+SERVICE_PLAN_TERMS = {
+    "Starter": (500.00, 15),
+    "Growth": (1000.00, 30),
+    "Professional": (2500.00, 45),
+    "Premier": (5000.00, 60),
+    "Private": (10000.00, 60),
+    "Institutional": (25000.00, 90),
+}
+
+def service_plan_dict(row):
+    return {
+        "id": row.id, "plan_name": row.plan_name,
+        "allocation_amount": float(row.allocation_amount),
+        "current_balance": float(row.current_balance),
+        "term_days": row.term_days,
+        "company_fee_percent": float(row.company_fee_percent),
+        "starts_at": row.starts_at.isoformat(),
+        "expires_at": row.expires_at.isoformat(),
+        "status": row.status, "closed_at": row.closed_at.isoformat() if row.closed_at else None,
+        "close_reason": row.close_reason,
+    }
+
+def mature_service_plans(db, user_id=None):
+    now = datetime.now(timezone.utc)
+    query = db.query(ServicePlan).filter(ServicePlan.status == "active", ServicePlan.expires_at <= now)
+    if user_id is not None:
+        query = query.filter(ServicePlan.user_id == user_id)
+    due = query.with_for_update().all()
+    for plan in due:
+        account = db.query(User).filter(User.id == plan.user_id).with_for_update().first()
+        if not account:
+            continue
+        before = Decimal(str(plan.current_balance or 0)).quantize(Decimal("0.01"))
+        if before < 0:
+            before = Decimal("0.00")
+        cash_before = Decimal(str(account.balance or 0)).quantize(Decimal("0.01"))
+        cash_after = (cash_before + before).quantize(Decimal("0.01"))
+        account.balance = float(cash_after)
+        plan.status = "matured"
+        plan.closed_at = now
+        plan.close_reason = "maturity"
+        db.add(ServiceLedger(user_id=plan.user_id, plan_id=plan.id, entry_type="maturity_return",
+            amount=before, fee_amount=Decimal("0.00"), balance_before=before, balance_after=Decimal("0.00"),
+            description="Plan matured; remaining Services balance returned to Dashboard."))
+        create_notification(db, plan.user_id, "Plan completed",
+            plan.plan_name + " plan matured. " + format(float(before), ",.2f") +
+            " USD was returned to your Dashboard balance.", "service")
+    if due:
+        db.commit()
+    return len(due)
+
+@app.get("/api/services")
+def get_services(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    mature_service_plans(db, user["id"])
+    plans = db.query(ServicePlan).filter(ServicePlan.user_id == user["id"]).order_by(ServicePlan.created_at.desc()).all()
+    entries = db.query(ServicePerformance).join(ServicePlan, ServicePlan.id == ServicePerformance.plan_id).filter(
+        ServicePlan.user_id == user["id"]).order_by(ServicePerformance.created_at.desc()).limit(100).all()
+    return {
+        "plans": [service_plan_dict(p) for p in plans],
+        "performance": [{
+            "id": e.id, "plan_id": e.plan_id, "gross_result": float(e.gross_result),
+            "fee_percent": float(e.fee_percent), "company_fee": float(e.company_fee),
+            "net_result": float(e.net_result), "balance_before": float(e.balance_before),
+            "balance_after": float(e.balance_after), "note": e.note,
+            "created_at": e.created_at.isoformat() if e.created_at else None,
+        } for e in entries],
+    }
+
+@app.post("/api/services/activate", status_code=201)
+def activate_service_plan(payload: ServicePlanActivationInput, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    spec = SERVICE_PLAN_TERMS.get(payload.plan_name)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Select a valid plan.")
+    amount, days = spec
+    try:
+        account = db.query(User).filter(User.id == user["id"]).with_for_update().first()
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        mature_service_plans(db, user["id"])
+        account = db.query(User).filter(User.id == user["id"]).with_for_update().first()
+        available = Decimal(str(account.balance or 0)).quantize(Decimal("0.01"))
+        allocation = Decimal(str(amount)).quantize(Decimal("0.01"))
+        if available < allocation:
+            shortfall = (allocation - available).quantize(Decimal("0.01"))
+            raise HTTPException(status_code=400, detail="Insufficient available balance. Add $" + format(float(shortfall), ",.2f") + " to activate this plan.")
+        before = available
+        after = (available - allocation).quantize(Decimal("0.01"))
+        account.balance = float(after)
+        now = datetime.now(timezone.utc)
+        plan = ServicePlan(user_id=user["id"], plan_name=payload.plan_name,
+            allocation_amount=allocation, current_balance=allocation, term_days=days,
+            company_fee_percent=Decimal("20.00"), starts_at=now,
+            expires_at=now + timedelta(days=days), status="active")
+        db.add(plan)
+        db.flush()
+        db.add(ServiceLedger(user_id=user["id"], plan_id=plan.id, entry_type="plan_allocation",
+            amount=allocation, fee_amount=Decimal("0.00"), balance_before=before,
+            balance_after=Decimal("0.00"), description=payload.plan_name + " plan allocation from Dashboard."))
+        create_notification(db, user["id"], "Plan activated",
+            payload.plan_name + " plan is active for " + str(days) + " days. Its scheduled expiry is " +
+            plan.expires_at.strftime("%Y-%m-%d %H:%M UTC") + ".", "service")
+        db.commit()
+        db.refresh(plan)
+        return {"success": True, "plan": service_plan_dict(plan), "available_balance": float(account.balance)}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not activate the plan. No funds were moved.")
+
+@app.post("/api/services/{plan_id}/early-withdraw")
+def early_withdraw_service(plan_id: int, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    try:
+        plan = db.query(ServicePlan).filter(ServicePlan.id == plan_id, ServicePlan.user_id == user["id"]).with_for_update().first()
+        if not plan:
+            raise HTTPException(status_code=404, detail="Plan not found.")
+        if plan.status != "active":
+            raise HTTPException(status_code=409, detail="This plan is no longer active.")
+        now = datetime.now(timezone.utc)
+        if plan.expires_at <= now:
+            mature_service_plans(db, user["id"])
+            raise HTTPException(status_code=409, detail="This plan has reached its expiry date. Its remaining balance has been returned without an early-withdrawal fee.")
+        account = db.query(User).filter(User.id == user["id"]).with_for_update().first()
+        before = Decimal(str(plan.current_balance or 0)).quantize(Decimal("0.01"))
+        fee = (before * Decimal("0.10")).quantize(Decimal("0.01"))
+        payout = (before - fee).quantize(Decimal("0.01"))
+        cash_before = Decimal(str(account.balance or 0)).quantize(Decimal("0.01"))
+        cash_after = (cash_before + payout).quantize(Decimal("0.01"))
+        plan.current_balance = Decimal("0.00")
+        plan.status = "withdrawn"
+        plan.closed_at = now
+        plan.close_reason = "early_withdrawal"
+        account.balance = float(cash_after)
+        db.add(ServiceLedger(user_id=user["id"], plan_id=plan.id, entry_type="early_withdrawal",
+            amount=payout, fee_amount=fee, balance_before=before, balance_after=Decimal("0.00"),
+            description="Early withdrawal: 10% fee applied to the full current Services balance."))
+        create_notification(db, user["id"], "Early withdrawal completed",
+            "Your early withdrawal returned $" + format(float(payout), ",.2f") +
+            " to Dashboard after a $" + format(float(fee), ",.2f") + " fee.", "service")
+        db.commit()
+        return {"success": True, "fee": float(fee), "withdrawn": float(payout),
+                "dashboard_balance": float(account.balance), "plan_id": plan.id}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Early withdrawal failed. No funds were moved.")
+
+@app.get("/api/admin/services")
+def admin_list_services(request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    mature_service_plans(db)
+    plans = db.query(ServicePlan).order_by(ServicePlan.created_at.desc()).limit(500).all()
+    result = []
+    for p in plans:
+        account = db.query(User).filter(User.id == p.user_id).first()
+        result.append({**service_plan_dict(p), "user_id": p.user_id,
+                       "username": account.username if account else "unknown",
+                       "email": account.email if account else "unknown"})
+    return result
+
+@app.post("/api/admin/services/{plan_id}/performance")
+def admin_add_service_performance(plan_id: int, payload: ServicePerformanceInput,
+                                  request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    if not math.isfinite(payload.gross_result) or not math.isfinite(payload.fee_percent):
+        raise HTTPException(status_code=400, detail="Enter valid performance values.")
+    try:
+        plan = db.query(ServicePlan).filter(ServicePlan.id == plan_id).with_for_update().first()
+        if not plan:
+            raise HTTPException(status_code=404, detail="Plan not found.")
+        if plan.status != "active":
+            raise HTTPException(status_code=409, detail="Performance can only be posted to an active plan.")
+        if plan.expires_at <= datetime.now(timezone.utc):
+            mature_service_plans(db)
+            raise HTTPException(status_code=409, detail="This plan has expired and has been closed.")
+        gross = Decimal(str(payload.gross_result)).quantize(Decimal("0.01"))
+        percent = Decimal(str(payload.fee_percent)).quantize(Decimal("0.01"))
+        before = Decimal(str(plan.current_balance)).quantize(Decimal("0.01"))
+        if gross < -before:
+            raise HTTPException(status_code=400, detail="The recorded loss cannot exceed the plan's remaining balance.")
+        fee = ((gross * percent / Decimal("100")).quantize(Decimal("0.01"))
+               if gross > 0 else Decimal("0.00"))
+        net = (gross - fee).quantize(Decimal("0.01"))
+        after = (before + net).quantize(Decimal("0.01"))
+        if after < 0:
+            raise HTTPException(status_code=400, detail="The resulting Services balance cannot be negative.")
+        plan.current_balance = after
+        db.add(ServicePerformance(plan_id=plan.id, admin_user_id=admin.id,
+            gross_result=gross, fee_percent=percent, company_fee=fee, net_result=net,
+            balance_before=before, balance_after=after, note=payload.note.strip() or None))
+        db.add(ServiceLedger(user_id=plan.user_id, plan_id=plan.id, entry_type="daily_performance",
+            amount=net, fee_amount=fee, balance_before=before, balance_after=after,
+            description="Gross result " + format(float(gross), ".2f") + "; company fee " +
+                        format(float(fee), ".2f") + "; net result " + format(float(net), ".2f")))
+        create_notification(db, plan.user_id, "Services performance updated",
+            "A daily performance entry was recorded. Net result: $" + format(float(net), ",.2f") +
+            ". Current Services balance: $" + format(float(after), ",.2f") + ".", "service")
+        db.commit()
+        return {"success": True, "gross_result": float(gross), "company_fee": float(fee),
+                "net_result": float(net), "current_balance": float(after)}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not record performance. No changes were saved.")
 
 # --- 6A. ADMIN API ---
 @app.get("/api/admin/users")
