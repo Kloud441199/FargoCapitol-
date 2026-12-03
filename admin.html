@@ -323,6 +323,18 @@
     <div class="log-line" style="margin-top:10px;">Only approve after independently confirming the transaction on the correct blockchain explorer, receiving address, asset, amount and confirmations. Approval credits the user's USD balance once.</div>
   </div>
 
+  <div class="terminal-box" id="services-management">
+    <h2>[ SERVICES_PLAN_MANAGEMENT ]</h2>
+    <div class="log-line">Record actual daily gross profit or loss. Positive results have the configured company fee deducted automatically; losses are recorded without a fee. Do not enter estimated or guaranteed returns.</div>
+    <div id="service-admin-status" class="log-line" role="status">[ LOADING SERVICE PLANS... ]</div>
+    <div class="table-wrapper">
+      <table class="wallet-table">
+        <thead><tr><th>USER / PLAN</th><th>TERM / EXPIRY</th><th>SERVICES BALANCE</th><th>GROSS RESULT (USD)</th><th>COMPANY FEE %</th><th>ADMIN NOTE</th><th>ACTION</th></tr></thead>
+        <tbody id="service-plan-body"><tr><td colspan="7">[ LOADING... ]</td></tr></tbody>
+      </table>
+    </div>
+    <div id="service-performance-audit" class="log-line" style="margin-top:10px;">Performance entries are recorded in the database audit ledger.</div>
+  </div>
   <div class="terminal-box" id="wallet-manager">
     <h2>[ DEPOSIT_WALLET_MANAGER ]</h2>
     <div class="log-line">Manage the receiving addresses used for crypto deposits. Saving an address does not activate it.</div>
@@ -784,8 +796,83 @@
       document.getElementById("wallet-table-body").textContent = "[ WALLET CONFIGURATION COULD NOT BE LOADED ]";
     }
   }
+  async function loadServicePlans() {
+    const body = document.getElementById("service-plan-body");
+    const status = document.getElementById("service-admin-status");
+    try {
+      const response = await fetch("/api/admin/services", {
+        headers: { "Authorization": "Bearer " + adminToken(), "Cache-Control": "no-store" }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || "Could not load service plans");
+      body.textContent = "";
+      const active = data.filter(plan => plan.status === "active");
+      if (!active.length) {
+        body.innerHTML = '<tr><td colspan="7">[ NO ACTIVE SERVICE PLANS ]</td></tr>';
+      }
+      active.forEach(plan => {
+        const tr = document.createElement("tr");
+        const user = document.createElement("td");
+        user.textContent = "#" + plan.user_id + " / " + plan.username + " (" + plan.email + ") · " + plan.plan_name;
+        tr.appendChild(user);
+        const term = document.createElement("td");
+        term.textContent = plan.term_days + " days · expires " + new Date(plan.expires_at).toLocaleString();
+        tr.appendChild(term);
+        const balance = document.createElement("td");
+        balance.textContent = "$" + Number(plan.current_balance).toFixed(2);
+        tr.appendChild(balance);
+        const grossCell = document.createElement("td");
+        const gross = document.createElement("input");
+        gross.type = "number"; gross.step = "0.01"; gross.placeholder = "e.g. 25 or -10";
+        gross.style.cssText = "width:125px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
+        grossCell.appendChild(gross); tr.appendChild(grossCell);
+        const feeCell = document.createElement("td");
+        const fee = document.createElement("input");
+        fee.type = "number"; fee.min = "0"; fee.max = "100"; fee.step = "0.01";
+        fee.value = "20";
+        fee.style.cssText = "width:75px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
+        feeCell.appendChild(fee); tr.appendChild(feeCell);
+        const noteCell = document.createElement("td");
+        const note = document.createElement("input");
+        note.type = "text"; note.maxLength = 1000; note.placeholder = "Optional factual note";
+        note.style.cssText = "width:180px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
+        noteCell.appendChild(note); tr.appendChild(noteCell);
+        const action = document.createElement("td");
+        const save = document.createElement("button");
+        save.type = "button"; save.className = "action-btn"; save.textContent = "POST RESULT";
+        save.addEventListener("click", async () => {
+          const grossValue = Number(gross.value), feeValue = Number(fee.value);
+          if (gross.value.trim() === "" || !Number.isFinite(grossValue) || !Number.isFinite(feeValue) || feeValue < 0 || feeValue > 100) {
+            setServiceAdminStatus("Enter a valid gross profit/loss and company fee between 0% and 100%.", true); return;
+          }
+          if (!window.confirm("Post gross result $" + grossValue.toFixed(2) + " to " + plan.username + " / " + plan.plan_name + "? The system will calculate the company fee and user's net result.")) return;
+          save.disabled = true;
+          try {
+            const result = await fetch("/api/admin/services/" + encodeURIComponent(plan.id) + "/performance", {
+              method: "POST",
+              headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+              body: JSON.stringify({ gross_result: grossValue, fee_percent: feeValue, note: note.value.trim() })
+            });
+            const payload = await result.json().catch(() => ({}));
+            if (!result.ok) throw new Error(payload.detail || "Could not post performance");
+            setServiceAdminStatus("Posted. Gross: $" + Number(payload.gross_result).toFixed(2) + " · Fee: $" + Number(payload.company_fee).toFixed(2) + " · Net: $" + Number(payload.net_result).toFixed(2) + " · New Services balance: $" + Number(payload.current_balance).toFixed(2));
+            await loadServicePlans();
+          } catch (error) { setServiceAdminStatus(error.message, true); save.disabled = false; }
+        });
+        action.appendChild(save); tr.appendChild(action); body.appendChild(tr);
+      });
+      status.textContent = "[ " + active.length + " ACTIVE PLAN(S) · " + data.length + " TOTAL ]";
+    } catch (error) { setServiceAdminStatus(error.message, true); body.innerHTML = '<tr><td colspan="7">[ FAILED TO LOAD SERVICE PLANS ]</td></tr>'; }
+  }
+  function setServiceAdminStatus(message, isError) {
+    const el = document.getElementById("service-admin-status");
+    el.textContent = (isError ? "[ ERROR ] " : "[ OK ] ") + message;
+    el.style.color = isError ? "#ff6868" : "var(--term-green)";
+  }
+
   loadWallets();
   loadDepositReviews();
+  loadServicePlans();
 
 </script>
 </body>
