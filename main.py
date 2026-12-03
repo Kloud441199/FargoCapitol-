@@ -57,6 +57,16 @@ class User(Base):
     last_login_at = Column(DateTime(timezone=True))
 
 
+class UserBalanceAudit(Base):
+    __tablename__ = "user_balance_audits"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    old_balance = Column(Float, nullable=False)
+    new_balance = Column(Float, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class WalletLink(Base):
     __tablename__ = "wallet_links"
     id = Column(Integer, primary_key=True, index=True)
@@ -210,6 +220,10 @@ class FundingRequestInput(BaseModel):
     amount_usd: float
     method: str = "crypto"
     note: str = ""
+
+
+class AdminBalanceUpdate(BaseModel):
+    balance: float = Field(..., ge=0, le=1000000000)
 
 class LoanApplicationInput(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=160)
@@ -739,6 +753,33 @@ def list_admin_users(request: Request, db: Session = Depends(get_db)):
         }
         for user in users
     ]
+
+
+@app.patch("/api/admin/users/{user_id}/balance")
+def update_admin_user_balance(user_id: int, payload: AdminBalanceUpdate,
+                              request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    if not math.isfinite(payload.balance):
+        raise HTTPException(status_code=400, detail="Enter a valid finite balance.")
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    old_balance = float(target.balance or 0)
+    new_balance = round(float(payload.balance), 2)
+    target.balance = new_balance
+    db.add(UserBalanceAudit(
+        user_id=target.id,
+        admin_user_id=admin.id,
+        old_balance=old_balance,
+        new_balance=new_balance
+    ))
+    try:
+        db.commit()
+        db.refresh(target)
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not save the balance update.")
+    return {"success": True, "user_id": target.id, "balance": float(target.balance)}
 
 
 # --- ADMIN DEPOSIT WALLET MANAGEMENT ---
