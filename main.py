@@ -12,6 +12,7 @@ from jose import jwt
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 import math
+import asyncio
 from urllib.request import Request as URLRequest, urlopen
 import ipaddress
 import json
@@ -846,6 +847,22 @@ def mature_service_plans(db, user_id=None):
     if due:
         db.commit()
     return len(due)
+
+async def service_maturity_worker():
+    while True:
+        db = SessionLocal()
+        try:
+            mature_service_plans(db)
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
+        await asyncio.sleep(60)
+
+@app.on_event("startup")
+async def start_service_maturity_worker():
+    asyncio.create_task(service_maturity_worker())
+
 
 @app.get("/api/services")
 def get_services(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
