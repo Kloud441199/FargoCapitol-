@@ -160,6 +160,7 @@
     margin-top: 10px;
     min-width: 500px;
   }
+  @media (max-width: 700px) { .admin-container { padding: 12px; } .wallet-table { min-width: 760px; } .typing-text { font-size: 1.5rem; } }
   th, td {
     text-align: left;
     padding: 8px;
@@ -244,6 +245,22 @@
       </table>
     </div>
   </div>
+
+  <div class="terminal-box" id="wallet-manager">
+    <h2>[ DEPOSIT_WALLET_MANAGER ]</h2>
+    <div class="log-line">Manage the receiving addresses used for crypto deposits. Saving an address does not activate it.</div>
+    <div id="wallet-status" class="log-line" role="status">[ LOADING WALLET CONFIGURATION... ]</div>
+    <div class="table-wrapper">
+      <table class="wallet-table">
+        <thead><tr><th>ASSET</th><th>NETWORK</th><th>RECEIVING ADDRESS</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+        <tbody id="wallet-table-body"><tr><td colspan="5">[ LOADING... ]</td></tr></tbody>
+      </table>
+    </div>
+    <div class="log-line" style="margin-top:12px;">[ SECURITY ] Editing an address automatically deactivates that entry. Activate only after independently verifying the address and network.</div>
+    <h2 style="margin-top:20px;">[ WALLET_CHANGE_AUDIT ]</h2>
+    <div id="wallet-audit" class="log-line">[ NO AUDIT DATA ]</div>
+  </div>
+
 </div>
 
 <script>
@@ -435,6 +452,113 @@
     }
   }
   loadUsers();
+
+  // =========================================
+  // 5. DEPOSIT WALLET MANAGER
+  // =========================================
+  const walletDefinitions = [
+    { crypto: "BTC", network: "Bitcoin" },
+    { crypto: "ETH", network: "ERC20" },
+    { crypto: "USDT", network: "TRC20" },
+    { crypto: "USDC", network: "ERC20" },
+    { crypto: "BNB", network: "BEP20" },
+    { crypto: "SOL", network: "Solana" }
+  ];
+  let walletRecords = [];
+  function adminToken() {
+    return localStorage.getItem("token") || localStorage.getItem("access_token") || localStorage.getItem("wsc_token");
+  }
+  function walletRequest(url, options = {}) {
+    const headers = Object.assign({}, options.headers || {}, { "Authorization": "Bearer " + adminToken() });
+    if (options.body) headers["Content-Type"] = "application/json";
+    return fetch(url, Object.assign({}, options, { headers })).then(async response => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || data.error || "Request failed");
+      return data;
+    });
+  }
+  function setWalletStatus(message, isError = false) {
+    const el = document.getElementById("wallet-status");
+    el.textContent = message;
+    el.style.color = isError ? "#ff6868" : "var(--term-green)";
+  }
+  function renderWalletRows() {
+    const body = document.getElementById("wallet-table-body");
+    body.textContent = "";
+    walletDefinitions.forEach(def => {
+      const record = walletRecords.find(w => w.crypto === def.crypto && w.network === def.network);
+      const row = document.createElement("tr");
+      const asset = document.createElement("td"); asset.textContent = def.crypto; row.appendChild(asset);
+      const network = document.createElement("td"); network.textContent = def.network; row.appendChild(network);
+      const addressCell = document.createElement("td");
+      const input = document.createElement("input");
+      input.type = "text"; input.maxLength = 255; input.autocomplete = "off";
+      input.spellcheck = false; input.placeholder = "Paste verified " + def.crypto + " address";
+      input.value = record ? record.address : "";
+      input.setAttribute("aria-label", def.crypto + " " + def.network + " receiving address");
+      input.style.cssText = "box-sizing:border-box;width:100%;min-width:190px;background:#050805;color:#00ff41;border:1px solid #087b20;padding:9px;font:12px monospace;";
+      addressCell.appendChild(input); row.appendChild(addressCell);
+      const status = document.createElement("td");
+      status.textContent = record ? (record.is_active ? "ACTIVE" : "INACTIVE") : "NOT SET";
+      status.style.color = record && record.is_active ? "#00ff41" : "#e4b94e";
+      row.appendChild(status);
+      const actions = document.createElement("td");
+      actions.style.whiteSpace = "nowrap";
+      const save = document.createElement("button"); save.className = "action-btn"; save.textContent = "SAVE";
+      save.addEventListener("click", async () => {
+        if (!input.value.trim()) { setWalletStatus("[" + def.crypto + "] Enter an address before saving.", true); return; }
+        save.disabled = true;
+        try {
+          await walletRequest("/api/admin/deposit-wallets", {
+            method: "PUT", body: JSON.stringify({ crypto: def.crypto, network: def.network, address: input.value.trim() })
+          });
+          setWalletStatus("[" + def.crypto + "] Saved. Entry is inactive until separately activated.");
+          await loadWallets();
+        } catch (error) { setWalletStatus("[ERROR] " + error.message, true); }
+        finally { save.disabled = false; }
+      });
+      actions.appendChild(save);
+      const toggle = document.createElement("button"); toggle.className = "action-btn";
+      toggle.style.marginLeft = "5px";
+      toggle.textContent = record && record.is_active ? "DEACTIVATE" : "ACTIVATE";
+      toggle.disabled = !record || !record.address;
+      toggle.addEventListener("click", async () => {
+        toggle.disabled = true;
+        try {
+          const action = record.is_active ? "deactivate" : "activate";
+          await walletRequest("/api/admin/deposit-wallets/" + record.id + "/" + action, { method: "POST" });
+          setWalletStatus("[" + def.crypto + "] " + action.toUpperCase() + "D.");
+          await loadWallets();
+        } catch (error) { setWalletStatus("[ERROR] " + error.message, true); }
+        finally { toggle.disabled = false; }
+      });
+      actions.appendChild(toggle);
+      row.appendChild(actions);
+      body.appendChild(row);
+    });
+  }
+  async function loadWallets() {
+    try {
+      const data = await walletRequest("/api/admin/deposit-wallets");
+      walletRecords = data.wallets || [];
+      renderWalletRows();
+      const audit = document.getElementById("wallet-audit");
+      audit.textContent = "";
+      if (!data.audit || !data.audit.length) audit.textContent = "[ NO WALLET CHANGES RECORDED ]";
+      else data.audit.forEach(item => {
+        const line = document.createElement("div");
+        const when = item.created_at ? new Date(item.created_at).toLocaleString() : "time unavailable";
+        line.textContent = "[" + when + "] " + item.action.toUpperCase() + " | wallet #" + item.wallet_id + " | admin #" + item.admin_user_id;
+        audit.appendChild(line);
+      });
+      setWalletStatus("[OK] Loaded " + walletDefinitions.length + " asset/network slots. Existing addresses have not been changed.");
+    } catch (error) {
+      setWalletStatus("[ERROR] " + error.message, true);
+      document.getElementById("wallet-table-body").textContent = "[ WALLET CONFIGURATION COULD NOT BE LOADED ]";
+    }
+  }
+  loadWallets();
+
 </script>
 </body>
 </html>
