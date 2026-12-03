@@ -593,12 +593,29 @@
           tr.appendChild(td);
         });
         const proofCell = tr.children[4];
-        const proof = document.createElement("a");
-        proof.href = "/api/admin/deposits/" + encodeURIComponent(deposit.id) + "/proof";
-        proof.target = "_blank";
-        proof.rel = "noopener";
+        const proof = document.createElement("button");
+        proof.type = "button";
+        proof.className = "action-btn";
         proof.textContent = "VIEW PROOF";
-        proof.style.color = "#00ff41";
+        proof.addEventListener("click", async () => {
+          const proofWindow = window.open("about:blank", "_blank");
+          try {
+            const proofResponse = await fetch("/api/admin/deposits/" + encodeURIComponent(deposit.id) + "/proof", {
+              headers: { "Authorization": "Bearer " + adminToken() }
+            });
+            if (!proofResponse.ok) {
+              const errorData = await proofResponse.json().catch(() => ({}));
+              throw new Error(errorData.detail || "Could not open proof");
+            }
+            const proofBlob = await proofResponse.blob();
+            const proofUrl = URL.createObjectURL(proofBlob);
+            if (proofWindow) proofWindow.location.href = proofUrl;
+            else window.location.href = proofUrl;
+          } catch (error) {
+            if (proofWindow) proofWindow.close();
+            window.alert("Could not open payment proof: " + error.message);
+          }
+        });
         proofCell.appendChild(proof);
         const actions = document.createElement("td");
         if (deposit.status === "pending_review") {
