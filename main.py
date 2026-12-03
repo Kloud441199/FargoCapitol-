@@ -115,6 +115,16 @@ class DepositSubmission(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class DepositReviewAudit(Base):
+    __tablename__ = "deposit_review_audits"
+    id = Column(BigInteger, primary_key=True, index=True)
+    deposit_id = Column(BigInteger, ForeignKey("deposit_submissions.id", ondelete="CASCADE"), nullable=False, index=True)
+    admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    action = Column(String(16), nullable=False)
+    review_reason = Column(String(1000))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class DepositWalletAddress(Base):
     __tablename__ = "deposit_wallet_addresses"
     __table_args__ = (UniqueConstraint("crypto", "network", name="uq_deposit_wallet_crypto_network"),)
@@ -224,6 +234,12 @@ class FundingRequestInput(BaseModel):
 
 class AdminBalanceUpdate(BaseModel):
     balance: float = Field(..., ge=0, le=1000000000)
+
+
+class DepositReviewInput(BaseModel):
+    action: str
+    verified: bool = False
+    review_reason: str = Field("", max_length=1000)
 
 class LoanApplicationInput(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=160)
@@ -753,6 +769,102 @@ def list_admin_users(request: Request, db: Session = Depends(get_db)):
         }
         for user in users
     ]
+
+
+@app.get("/api/admin/deposits")
+def list_admin_deposits(request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    rows = db.query(DepositSubmission).order_by(DepositSubmission.created_at.desc()).limit(500).all()
+    results = []
+    for row in rows:
+        account = db.query(User).filter(User.id == row.user_id).first()
+        results.append({
+            "id": row.id, "user_id": row.user_id,
+            "user_email": account.email if account else "[deleted user]",
+            "amount_usd": float(row.amount_usd), "crypto": row.crypto,
+            "network": row.network, "txid": row.txid, "status": row.status,
+            "proof_filename": row.proof_filename,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        })
+    return results
+
+
+@app.get("/api/admin/deposits/{deposit_id}/proof")
+def get_admin_deposit_proof(deposit_id: int, request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    row = db.query(DepositSubmission).filter(DepositSubmission.id == deposit_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Deposit not found.")
+    from fastapi.responses import Response
+    safe_name = (row.proof_filename or "payment-proof").replace('"', "")
+    return Response(
+        content=row.proof_data,
+        media_type=row.proof_content_type,
+        headers={"Content-Disposition": 'inline; filename="' + safe_name + '"',
+                 "X-Content-Type-Options": "nosniff"}
+    )
+
+
+@app.post("/api/admin/deposits/{deposit_id}/review")
+def review_admin_deposit(deposit_id: int, payload: DepositReviewInput,
+                         request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    action = payload.action.strip().lower()
+    if action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="Choose approve or reject.")
+    if action == "approve" and payload.verified is not True:
+        raise HTTPException(status_code=400, detail="Confirm that the transaction has been independently verified.")
+    if action == "reject" and not payload.review_reason.strip():
+        raise HTTPException(status_code=400, detail="A rejection reason is required.")
+
+    try:
+        row = db.query(DepositSubmission).filter(
+            DepositSubmission.id == deposit_id
+        ).with_for_update().first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Deposit not found.")
+        if row.status != "pending_review":
+            raise HTTPException(status_code=409, detail="This deposit has already been reviewed; no balance change was made.")
+        account = db.query(User).filter(User.id == row.user_id).with_for_update().first()
+        if not account:
+            raise HTTPException(status_code=404, detail="Deposit owner no longer exists.")
+
+        if action == "approve":
+            old_balance = round(float(account.balance or 0), 2)
+            credit = round(float(row.amount_usd), 2)
+            new_balance = round(old_balance + credit, 2)
+            account.balance = new_balance
+            row.status = "approved"
+            db.add(UserBalanceAudit(user_id=account.id, admin_user_id=admin.id,
+                                    old_balance=old_balance, new_balance=new_balance))
+            create_notification(
+                db, account.id, "Deposit approved",
+                "Your deposit of $" + format(credit, ",.2f") + " " + row.crypto +
+                " has been approved and credited to your account.", "deposit"
+            )
+        else:
+            credit = 0.0
+            new_balance = round(float(account.balance or 0), 2)
+            row.status = "rejected"
+            create_notification(
+                db, account.id, "Deposit rejected",
+                "Your deposit submission was rejected. Reason: " + payload.review_reason.strip(), "deposit"
+            )
+        db.add(DepositReviewAudit(
+            deposit_id=row.id, admin_user_id=admin.id, action=action,
+            review_reason=payload.review_reason.strip() or None
+        ))
+        db.commit()
+        return {
+            "success": True, "deposit_id": row.id, "status": row.status,
+            "credited_usd": credit, "new_balance": new_balance
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not complete deposit review. No approval was recorded.")
 
 
 @app.patch("/api/admin/users/{user_id}/balance")
