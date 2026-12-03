@@ -829,7 +829,7 @@
         const feeCell = document.createElement("td");
         const fee = document.createElement("input");
         fee.type = "number"; fee.min = "0"; fee.max = "100"; fee.step = "0.01";
-        fee.value = "20";
+        fee.value = Number(plan.company_fee_percent || 0) > 0 ? Number(plan.company_fee_percent).toFixed(2) : ""; fee.placeholder = "Required";
         fee.style.cssText = "width:75px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
         feeCell.appendChild(fee); tr.appendChild(feeCell);
         const noteCell = document.createElement("td");
@@ -842,7 +842,7 @@
         save.type = "button"; save.className = "action-btn"; save.textContent = "POST RESULT";
         save.addEventListener("click", async () => {
           const grossValue = Number(gross.value), feeValue = Number(fee.value);
-          if (gross.value.trim() === "" || !Number.isFinite(grossValue) || !Number.isFinite(feeValue) || feeValue < 0 || feeValue > 100) {
+          if (gross.value.trim() === "" || fee.value.trim() === "" || !Number.isFinite(grossValue) || !Number.isFinite(feeValue) || feeValue < 0 || feeValue > 100) {
             setServiceAdminStatus("Enter a valid gross profit/loss and company fee between 0% and 100%.", true); return;
           }
           if (!window.confirm("Post gross result $" + grossValue.toFixed(2) + " to " + plan.username + " / " + plan.plan_name + "? The system will calculate the company fee and user's net result.")) return;
