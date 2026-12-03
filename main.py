@@ -455,6 +455,11 @@ async def submit_deposit(
     txid = (txid or "").strip()
     if network not in allowed_networks.get(crypto, set()):
         raise HTTPException(status_code=400, detail="The selected cryptocurrency and network do not match.")
+    active_wallet = db.query(DepositWalletAddress).filter_by(
+        crypto=crypto, network=network, is_active=True
+    ).first()
+    if not active_wallet or not active_wallet.address.strip():
+        raise HTTPException(status_code=400, detail="Deposits are temporarily unavailable for this asset and network. Please choose an enabled option or contact support.")
     if not txid or len(txid) > 200:
         raise HTTPException(status_code=400, detail="Enter a valid transaction ID.")
 
@@ -777,6 +782,19 @@ def wallet_address_dict(row):
         "address": row.address, "is_active": bool(row.is_active),
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
+
+
+@app.get("/api/deposit-wallets")
+def list_active_deposit_wallets(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Return only explicitly activated receiving addresses to signed-in customers."""
+    rows = db.query(DepositWalletAddress).filter(
+        DepositWalletAddress.is_active.is_(True),
+        DepositWalletAddress.address != ""
+    ).order_by(DepositWalletAddress.crypto.asc()).all()
+    return {"wallets": [
+        {"crypto": row.crypto, "network": row.network, "address": row.address}
+        for row in rows
+    ]}
 
 
 @app.get("/api/admin/deposit-wallets")
