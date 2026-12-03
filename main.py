@@ -159,7 +159,7 @@ class ServicePlan(Base):
     allocation_amount = Column(Numeric(14, 2), nullable=False)
     current_balance = Column(Numeric(14, 2), nullable=False)
     term_days = Column(Integer, nullable=False)
-    company_fee_percent = Column(Numeric(5, 2), nullable=False, default=20)
+    company_fee_percent = Column(Numeric(5, 2), nullable=False, default=0)
     starts_at = Column(DateTime(timezone=True), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
     status = Column(String(24), nullable=False, default="active", index=True)
@@ -835,6 +835,7 @@ def mature_service_plans(db, user_id=None):
         cash_before = Decimal(str(account.balance or 0)).quantize(Decimal("0.01"))
         cash_after = (cash_before + before).quantize(Decimal("0.01"))
         account.balance = float(cash_after)
+        plan.current_balance = Decimal("0.00")
         plan.status = "matured"
         plan.closed_at = now
         plan.close_reason = "maturity"
@@ -904,7 +905,7 @@ def activate_service_plan(payload: ServicePlanActivationInput, user: dict = Depe
         now = datetime.now(timezone.utc)
         plan = ServicePlan(user_id=user["id"], plan_name=payload.plan_name,
             allocation_amount=allocation, current_balance=allocation, term_days=days,
-            company_fee_percent=Decimal("20.00"), starts_at=now,
+            company_fee_percent=Decimal("0.00"), starts_at=now,
             expires_at=now + timedelta(days=days), status="active")
         db.add(plan)
         db.flush()
@@ -1003,6 +1004,7 @@ def admin_add_service_performance(plan_id: int, payload: ServicePerformanceInput
         if after < 0:
             raise HTTPException(status_code=400, detail="The resulting Services balance cannot be negative.")
         plan.current_balance = after
+        plan.company_fee_percent = percent
         db.add(ServicePerformance(plan_id=plan.id, admin_user_id=admin.id,
             gross_result=gross, fee_percent=percent, company_fee=fee, net_result=net,
             balance_before=before, balance_after=after, note=payload.note.strip() or None))
