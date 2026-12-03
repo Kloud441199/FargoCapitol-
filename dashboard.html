@@ -518,7 +518,7 @@ function money(n){var v=Number(n);if(!Number.isFinite(v))return "—";return (st
 function zeroPlan(){return !state.user.plan_id&&!state.user.plan;}
 function acct(){return state.portfolio&&state.portfolio.account||{};}
 function rawBalance(){var a=acct();var n=a.available_balance??a.cash_balance??a.balance??a.cash??state.user.cash_balance;return Number(n||0);}
-function balanceDisplay(){return zeroPlan()||rawBalance()===0?money(0):money(rawBalance());}
+function balanceDisplay(){return money(rawBalance());}
 function toast(msg){var el=document.createElement("div");el.className="toast";el.textContent=msg;document.body.appendChild(el);setTimeout(function(){el.remove();},3200);}
 function req(path,opts){var t=localStorage.getItem("token")||localStorage.getItem("access_token")||"";var u=path.startsWith("http")?path:"/api"+path;var o=opts||{};o.headers=Object.assign({"Content-Type":"application/json","Authorization":"Bearer "+t},o.headers||{});return fetch(u,o).then(function(r){if(!r.ok)return r.json().then(function(d){throw new Error(d.detail||"Request failed");}).catch(function(){throw new Error("Request failed");});return r.json();});}
 function setPage(page){if(!$("#page-"+page))page="overview";state.page=page;$$(".page").forEach(function(el){el.classList.toggle("active",el.id==="page-"+page);});$$("[data-page]").forEach(function(el){el.classList.toggle("active",el.dataset.page===page);});var m=meta[page]||meta.overview;$("#tb-eyebrow").textContent=m[0];$("#tb-title").textContent=m[1];closeSidebar();if(page==="copy")renderCopy();if(page==="wallet")renderWallets();if(page==="plans-page")renderPlans();}
@@ -533,7 +533,7 @@ var a=acct(),pos=Array.isArray(state.portfolio&&state.portfolio.positions)?state
 var pv=state.portfolio&&a.portfolio_value!=null?money(a.portfolio_value):"—";
 var active=pos.length?String(pos.length):"0";
 var pl=state.portfolio&&state.portfolio.unrealized_pl!=null?money(state.portfolio.unrealized_pl):"—";
-var empty=zeroPlan()||rawBalance()===0;
+var empty=rawBalance()===0;
 var kyc=state.kyc&&state.kyc.status?String(state.kyc.status).replace(/_/g," "):"Verification pending";
 var holdingRows=pos.map(function(x){return '<tr><td><strong>'+esc(x.symbol||x.name||x.base_asset||"Asset")+'</strong></td><td class="mono">'+esc(x.qty??x.quantity??"—")+'</td><td class="mono">'+(x.market_value!=null?money(x.market_value):"—")+'</td><td class="'+(Number(x.unrealized_pl)>=0?"positive":"negative")+'">'+(x.unrealized_pl!=null?money(x.unrealized_pl):"—")+'</td></tr>';});
 var activityRows=state.transactions.slice(0,5).map(function(t){return '<tr><td>'+esc(t.created_at||t.requested_at||"—")+'</td><td>'+esc(t.type||t.kind||"Transaction")+'</td><td class="mono">'+(t.amount_usd!=null?money(t.amount_usd):"—")+'</td><td>'+esc(t.status||"—")+'</td></tr>';});
