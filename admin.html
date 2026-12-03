@@ -3,6 +3,71 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="admin-auth-guard" content="required">
+<style>
+  html.admin-auth-pending body { visibility: hidden !important; }
+  #admin-auth-error { display:none; position:fixed; inset:0; z-index:100000; background:#000; color:#00ff41; padding:28px; font:14px/1.6 monospace; }
+  #admin-auth-error button, #admin-auth-error a { color:#00ff41; border:1px solid #00ff41; background:transparent; padding:9px 14px; font:inherit; text-decoration:none; margin:8px 8px 0 0; display:inline-block; }
+</style>
+<script>
+(function () {
+  document.documentElement.classList.add("admin-auth-pending");
+  function storedToken() {
+    return localStorage.getItem("token") ||
+      localStorage.getItem("access_token") ||
+      localStorage.getItem("wsc_token") || "";
+  }
+  function showVerificationError() {
+    document.documentElement.classList.remove("admin-auth-pending");
+    function reveal() {
+      var panel = document.getElementById("admin-auth-error");
+      if (!panel) {
+        panel = document.createElement("div");
+        panel.id = "admin-auth-error";
+        panel.innerHTML = '<h2>ADMIN ACCESS NOT VERIFIED</h2><p>Fargo Capitol could not verify your administrator session. Check your connection and try again.</p><button type="button" onclick="location.reload()">TRY AGAIN</button><a href="/login.html?next=%2Fadmin.html">SIGN IN AGAIN</a>';
+        document.body.appendChild(panel);
+      }
+      panel.style.display = "block";
+    }
+    if (document.body) reveal();
+    else document.addEventListener("DOMContentLoaded", reveal, { once:true });
+  }
+  async function verifyAdminSession() {
+    var token = storedToken();
+    if (!token) {
+      location.replace("/login.html?next=%2Fadmin.html");
+      return;
+    }
+    try {
+      var response = await fetch("/api/auth/me", {
+        method: "GET",
+        headers: { "Authorization": "Bearer " + token },
+        cache: "no-store"
+      });
+      if (response.status === 401) {
+        ["token", "access_token", "wsc_token", "wsc_user"].forEach(function (key) { localStorage.removeItem(key); });
+        location.replace("/login.html?next=%2Fadmin.html");
+        return;
+      }
+      if (!response.ok) throw new Error("Session verification failed");
+      var user = await response.json();
+      if (!user || user.role !== "admin") {
+        location.replace("/dashboard.html");
+        return;
+      }
+      document.documentElement.classList.remove("admin-auth-pending");
+      document.documentElement.classList.add("admin-auth-verified");
+    } catch (error) {
+      showVerificationError();
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", verifyAdminSession, { once:true });
+  } else {
+    verifyAdminSession();
+  }
+})();
+</script>
 <title>FCL // ROOT_ACCESS</title>
 
 <!-- 1. LOAD LIBRARIES (Three.js & GSAP) -->
