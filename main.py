@@ -111,6 +111,7 @@ class DepositSubmission(Base):
     proof_filename = Column(String(255), nullable=False)
     proof_content_type = Column(String(100), nullable=False)
     proof_data = Column(LargeBinary, nullable=False)
+    receiving_address = Column(String(255), nullable=True)
     status = Column(String(32), nullable=False, default="pending_review")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -185,6 +186,11 @@ class LoanApplication(Base):
     review_reason = Column(String(1000))
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 Base.metadata.create_all(bind=engine)
+# Add the receiving address snapshot to existing deposit tables without affecting prior records.
+with engine.begin() as connection:
+    connection.exec_driver_sql(
+        "ALTER TABLE deposit_submissions ADD COLUMN IF NOT EXISTS receiving_address VARCHAR(255)"
+    )
 
 # --- 3. SECURITY SETUP ---
 SECRET_KEY = os.getenv("JWT_SECRET")
@@ -511,7 +517,8 @@ async def submit_deposit(
         amount_usd=Decimal(str(amount_usd)).quantize(Decimal("0.01")),
         crypto=crypto, network=network, txid=txid,
         proof_filename=filename, proof_content_type=content_type,
-        proof_data=proof_data, status="pending_review"
+        proof_data=proof_data, receiving_address=active_wallet.address,
+        status="pending_review"
     )
     db.add(row)
     create_notification(
@@ -783,6 +790,7 @@ def list_admin_deposits(request: Request, db: Session = Depends(get_db)):
             "user_email": account.email if account else "[deleted user]",
             "amount_usd": float(row.amount_usd), "crypto": row.crypto,
             "network": row.network, "txid": row.txid, "status": row.status,
+            "receiving_address": row.receiving_address,
             "proof_filename": row.proof_filename,
             "created_at": row.created_at.isoformat() if row.created_at else None,
         })
