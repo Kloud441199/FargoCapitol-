@@ -311,6 +311,18 @@
     </div>
   </div>
 
+  <div class="terminal-box" id="deposit-review">
+    <h2>[ DEPOSIT_REVIEW_QUEUE ]</h2>
+    <div id="deposit-review-status" class="log-line" role="status">[ LOADING DEPOSITS... ]</div>
+    <div class="table-wrapper">
+      <table class="wallet-table">
+        <thead><tr><th>ID / USER</th><th>AMOUNT</th><th>ASSET / NETWORK</th><th>TXID</th><th>PROOF</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+        <tbody id="deposit-review-body"><tr><td colspan="7">[ LOADING... ]</td></tr></tbody>
+      </table>
+    </div>
+    <div class="log-line" style="margin-top:10px;">Only approve after independently confirming the transaction on the correct blockchain explorer, receiving address, asset, amount and confirmations. Approval credits the user's USD balance once.</div>
+  </div>
+
   <div class="terminal-box" id="wallet-manager">
     <h2>[ DEPOSIT_WALLET_MANAGER ]</h2>
     <div class="log-line">Manage the receiving addresses used for crypto deposits. Saving an address does not activate it.</div>
@@ -549,7 +561,109 @@
   loadUsers();
 
   // =========================================
-  // 5. DEPOSIT WALLET MANAGER
+  // 5. DEPOSIT REVIEW AND BALANCE CREDITING
+  // =========================================
+  async function loadDepositReviews() {
+    const body = document.getElementById("deposit-review-body");
+    const status = document.getElementById("deposit-review-status");
+    try {
+      const response = await fetch("/api/admin/deposits", {
+        headers: { "Authorization": "Bearer " + adminToken(), "Cache-Control": "no-store" }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || "Could not load deposits");
+      body.textContent = "";
+      if (!data.length) {
+        body.innerHTML = '<tr><td colspan="7">[ NO DEPOSIT SUBMISSIONS YET ]</td></tr>';
+      }
+      data.forEach(deposit => {
+        const tr = document.createElement("tr");
+        const values = [
+          "#" + deposit.id + " / " + deposit.user_email,
+          "$" + Number(deposit.amount_usd).toFixed(2),
+          deposit.crypto + " / " + deposit.network,
+          deposit.txid,
+          "",
+          String(deposit.status || "").toUpperCase()
+        ];
+        values.forEach((value, index) => {
+          const td = document.createElement("td");
+          td.textContent = value;
+          if (index === 3) td.style.maxWidth = "180px";
+          tr.appendChild(td);
+        });
+        const proofCell = tr.children[4];
+        const proof = document.createElement("a");
+        proof.href = "/api/admin/deposits/" + encodeURIComponent(deposit.id) + "/proof";
+        proof.target = "_blank";
+        proof.rel = "noopener";
+        proof.textContent = "VIEW PROOF";
+        proof.style.color = "#00ff41";
+        proofCell.appendChild(proof);
+        const actions = document.createElement("td");
+        if (deposit.status === "pending_review") {
+          const approve = document.createElement("button");
+          approve.type = "button"; approve.className = "action-btn"; approve.textContent = "APPROVE";
+          approve.addEventListener("click", async () => {
+            const confirmText = "Have you independently verified this transaction on the correct blockchain explorer, including receiving address, asset, amount and required confirmations?\n\nApproving credits $" + Number(deposit.amount_usd).toFixed(2) + " to " + deposit.user_email + ".";
+            if (!window.confirm(confirmText)) return;
+            approve.disabled = true;
+            try {
+              const result = await fetch("/api/admin/deposits/" + encodeURIComponent(deposit.id) + "/review", {
+                method: "POST",
+                headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "approve", verified: true, review_reason: "Transaction independently verified by administrator." })
+              });
+              const payload = await result.json().catch(() => ({}));
+              if (!result.ok) throw new Error(payload.detail || "Approval failed");
+              status.textContent = "[ APPROVED ] $" + Number(payload.credited_usd).toFixed(2) + " credited. New balance: $" + Number(payload.new_balance).toFixed(2);
+              await loadDepositReviews();
+              await loadUsers();
+            } catch (error) {
+              window.alert("Could not approve deposit: " + error.message);
+              approve.disabled = false;
+            }
+          });
+          const reject = document.createElement("button");
+          reject.type = "button"; reject.className = "action-btn"; reject.textContent = "REJECT";
+          reject.style.marginLeft = "5px";
+          reject.addEventListener("click", async () => {
+            const reason = window.prompt("Reason for rejecting this deposit:");
+            if (reason === null) return;
+            if (!reason.trim()) { window.alert("Enter a rejection reason."); return; }
+            reject.disabled = true;
+            try {
+              const result = await fetch("/api/admin/deposits/" + encodeURIComponent(deposit.id) + "/review", {
+                method: "POST",
+                headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "reject", verified: false, review_reason: reason.trim() })
+              });
+              const payload = await result.json().catch(() => ({}));
+              if (!result.ok) throw new Error(payload.detail || "Rejection failed");
+              status.textContent = "[ DEPOSIT #" + deposit.id + " REJECTED ]";
+              await loadDepositReviews();
+            } catch (error) {
+              window.alert("Could not reject deposit: " + error.message);
+              reject.disabled = false;
+            }
+          });
+          actions.appendChild(approve);
+          actions.appendChild(reject);
+        } else {
+          actions.textContent = "—";
+        }
+        tr.appendChild(actions);
+        body.appendChild(tr);
+      });
+      status.textContent = "[ " + data.length + " DEPOSIT RECORD(S) ]";
+    } catch (error) {
+      status.textContent = "[ ERROR ] " + error.message;
+      body.innerHTML = '<tr><td colspan="7">[ FAILED TO LOAD DEPOSITS ]</td></tr>';
+    }
+  }
+
+  // =========================================
+  // 6. DEPOSIT WALLET MANAGER
   // =========================================
   const walletDefinitions = [
     { crypto: "BTC", network: "Bitcoin" },
@@ -653,6 +767,7 @@
     }
   }
   loadWallets();
+  loadDepositReviews();
 
 </script>
 </body>
