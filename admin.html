@@ -484,36 +484,66 @@
   // 4. FETCH REAL USERS FROM DATABASE
   // =========================================
   async function loadUsers() {
-    const token = localStorage.getItem("wsc_token");
+    const token = adminToken();
+    const tbody = document.getElementById("user-table-body");
     if (!token) {
-      document.body.innerHTML = "<h1 style='color:red; text-align:center; margin-top:20vh; font-family:monospace;'>ACCESS DENIED. PLEASE LOGIN.</h1>";
+      tbody.textContent = "[ ACCESS DENIED. PLEASE LOGIN. ]";
       return;
     }
-
     try {
       const res = await fetch("/api/admin/users", {
-        headers: { "Authorization": "Bearer " + token }
+        headers: { "Authorization": "Bearer " + token, "Cache-Control": "no-store" }
       });
-      if (!res.ok) throw new Error("Access Denied");
-      
-      const users = await res.json();
-      const tbody = document.getElementById("user-table-body");
-      tbody.innerHTML = "";
-      
-      users.forEach(u => {
-        tbody.innerHTML += `
-          <tr>
-            <td>${u.id}</td>
-            <td>${u.email}</td>
-            <td>[${u.role.toUpperCase()}]</td>
-            <td>$${u.balance.toFixed(2)}</td>
-            <td><button class="action-btn">EDIT</button></td>
-          </tr>
-        `;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Access denied");
+      tbody.textContent = "";
+      data.forEach(u => {
+        const tr = document.createElement("tr");
+        [u.id, u.email, "[" + String(u.role || "user").toUpperCase() + "]", "$" + Number(u.balance || 0).toFixed(2)].forEach(value => {
+          const td = document.createElement("td");
+          td.textContent = String(value);
+          tr.appendChild(td);
+        });
+        const actionCell = document.createElement("td");
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "action-btn";
+        edit.textContent = "EDIT";
+        edit.addEventListener("click", () => editUserBalance(u, edit));
+        actionCell.appendChild(edit);
+        tr.appendChild(actionCell);
+        tbody.appendChild(tr);
       });
-      document.getElementById("system-logs").innerHTML += `<div class="log-line highlight">[SUCCESS] Fetched ${users.length} user records.</div>`;
-    } catch (e) {
-      document.getElementById("user-table-body").innerHTML = `<tr><td colspan="5" style="color:red; text-align:center;">[ ERROR: FAILED TO LOAD USERS ]</td></tr>`;
+      document.getElementById("system-logs").innerHTML += `<div class="log-line highlight">[SUCCESS] Fetched ${data.length} user records.</div>`;
+    } catch (error) {
+      tbody.textContent = "[ ERROR: " + error.message + " ]";
+    }
+  }
+
+  async function editUserBalance(user, button) {
+    const current = Number(user.balance || 0);
+    const entered = window.prompt("Set new USD balance for user #" + user.id + " (" + user.email + "):", current.toFixed(2));
+    if (entered === null) return;
+    const nextBalance = Number(entered.trim());
+    if (!entered.trim() || !Number.isFinite(nextBalance) || nextBalance < 0 || nextBalance > 1000000000) {
+      window.alert("Enter a valid balance between $0 and $1,000,000,000.");
+      return;
+    }
+    if (!window.confirm("Save balance as $" + nextBalance.toFixed(2) + " for " + user.email + "?")) return;
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/admin/users/" + encodeURIComponent(user.id) + "/balance", {
+        method: "PATCH",
+        headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+        body: JSON.stringify({ balance: nextBalance })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || "Balance update failed");
+      document.getElementById("system-logs").innerHTML += '<div class="log-line highlight">[SUCCESS] Balance updated for user #' + Number(user.id) + '.</div>';
+      await loadUsers();
+    } catch (error) {
+      window.alert("Could not update balance: " + error.message);
+      button.disabled = false;
     }
   }
   loadUsers();
