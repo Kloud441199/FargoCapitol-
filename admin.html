@@ -323,6 +323,16 @@
     <div class="log-line" style="margin-top:10px;">Only approve after independently confirming the transaction on the correct blockchain explorer, receiving address, asset, amount and confirmations. Approval credits the user's USD balance once.</div>
   </div>
 
+  <div class="terminal-box" id="withdrawal-review">
+    <h2>[ WITHDRAWAL_APPROVAL_QUEUE ]</h2>
+    <div id="withdrawal-review-status" class="log-line" role="status">[ LOADING WITHDRAWALS... ]</div>
+    <div class="table-wrapper"><table class="wallet-table">
+      <thead><tr><th>ID / USER</th><th>REQUESTED</th><th>FEE 2%</th><th>NET PAYOUT</th><th>ASSET / NETWORK</th><th>DESTINATION</th><th>STATUS</th><th>TXID</th><th>ACTIONS</th></tr></thead>
+      <tbody id="withdrawal-review-body"><tr><td colspan="9">[ LOADING... ]</td></tr></tbody>
+    </table></div>
+    <div class="log-line" style="margin-top:10px;">Approve only after checking account eligibility and available treasury liquidity. After sending the crypto, record the real blockchain TXID to complete the request. Rejection restores the reserved gross amount to the customer's dashboard balance.</div>
+  </div>
+
   <div class="terminal-box" id="services-management">
     <h2>[ DAILY YIELD MANAGEMENT ]</h2>
     <div class="log-line">Set the approved daily profit percentage for each active user plan. Rates saved for a future payout date are processed once at 00:00 Washington, DC time. Each payout is checked against the funded company reserve.</div>
@@ -701,6 +711,107 @@
   }
 
   // =========================================
+  // 5A. WITHDRAWAL APPROVAL AND PAYOUT
+  // =========================================
+  async function loadWithdrawalReviews() {
+    const body = document.getElementById("withdrawal-review-body");
+    const status = document.getElementById("withdrawal-review-status");
+    try {
+      const response = await fetch("/api/admin/withdrawals", {
+        headers: { "Authorization": "Bearer " + adminToken(), "Cache-Control": "no-store" }
+      });
+      const data = await response.json().catch(() => []);
+      if (!response.ok) throw new Error(data.detail || "Could not load withdrawals");
+      body.textContent = "";
+      if (!data.length) body.innerHTML = '<tr><td colspan="9">[ NO WITHDRAWAL REQUESTS YET ]</td></tr>';
+      data.forEach(item => {
+        const tr = document.createElement("tr");
+        const values = [
+          "#" + item.id + " / " + item.user_email,
+          "$" + Number(item.amount_usd).toFixed(2),
+          "$" + Number(item.fee_usd).toFixed(2),
+          "$" + Number(item.net_usd).toFixed(2),
+          item.crypto + " / " + item.network,
+          item.destination_address,
+          String(item.status || "").toUpperCase(),
+          item.txid || "—"
+        ];
+        values.forEach((value, index) => {
+          const td = document.createElement("td");
+          td.textContent = value;
+          if (index === 5) td.style.maxWidth = "220px";
+          tr.appendChild(td);
+        });
+        const actions = document.createElement("td");
+        actions.style.minWidth = "170px";
+        if (item.status === "pending_review") {
+          const approve = document.createElement("button");
+          approve.type = "button"; approve.className = "action-btn"; approve.textContent = "APPROVE";
+          approve.addEventListener("click", async () => {
+            if (!window.confirm("Approve withdrawal #" + item.id + " for $" + Number(item.net_usd).toFixed(2) + " net payout to the displayed address? This does not send funds yet.")) return;
+            approve.disabled = true;
+            try {
+              const r = await fetch("/api/admin/withdrawals/" + encodeURIComponent(item.id) + "/review", {
+                method: "POST", headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "approve", review_reason: "Approved by administrator." })
+              });
+              const result = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(result.detail || "Approval failed");
+              await loadWithdrawalReviews();
+            } catch (e) { window.alert("Could not approve withdrawal: " + e.message); approve.disabled = false; }
+          });
+          const reject = document.createElement("button");
+          reject.type = "button"; reject.className = "action-btn"; reject.style.marginLeft = "5px"; reject.textContent = "REJECT";
+          reject.addEventListener("click", async () => {
+            const reason = window.prompt("Reason for rejecting this withdrawal:");
+            if (reason === null) return;
+            if (!reason.trim()) { window.alert("Enter a rejection reason."); return; }
+            reject.disabled = true;
+            try {
+              const r = await fetch("/api/admin/withdrawals/" + encodeURIComponent(item.id) + "/review", {
+                method: "POST", headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "reject", review_reason: reason.trim() })
+              });
+              const result = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(result.detail || "Rejection failed");
+              await loadWithdrawalReviews(); await loadUsers();
+            } catch (e) { window.alert("Could not reject withdrawal: " + e.message); reject.disabled = false; }
+          });
+          actions.append(approve, reject);
+        } else if (item.status === "approved") {
+          const complete = document.createElement("button");
+          complete.type = "button"; complete.className = "action-btn"; complete.textContent = "MARK PAID";
+          complete.addEventListener("click", async () => {
+            const txid = window.prompt("Paste the real blockchain transaction hash after sending $" + Number(item.net_usd).toFixed(2) + " " + item.crypto + " on " + item.network + ":");
+            if (txid === null) return;
+            if (!txid.trim()) { window.alert("A transaction hash is required."); return; }
+            if (!window.confirm("Confirm that the crypto has actually been sent to the customer's displayed address?")) return;
+            complete.disabled = true;
+            try {
+              const r = await fetch("/api/admin/withdrawals/" + encodeURIComponent(item.id) + "/complete", {
+                method: "POST", headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+                body: JSON.stringify({ txid: txid.trim() })
+              });
+              const result = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(result.detail || "Could not mark payout complete");
+              await loadWithdrawalReviews();
+            } catch (e) { window.alert("Could not complete withdrawal: " + e.message); complete.disabled = false; }
+          });
+          actions.appendChild(complete);
+        } else {
+          actions.textContent = "—";
+        }
+        tr.appendChild(actions);
+        body.appendChild(tr);
+      });
+      status.textContent = "[ " + data.length + " WITHDRAWAL RECORD(S) ]";
+    } catch (error) {
+      status.textContent = "[ ERROR ] " + error.message;
+      body.innerHTML = '<tr><td colspan="9">[ FAILED TO LOAD WITHDRAWALS ]</td></tr>';
+    }
+  }
+
+  // =========================================
   // 6. DEPOSIT WALLET MANAGER
   // =========================================
   const walletDefinitions = [
@@ -930,6 +1041,7 @@
 
   loadWallets();
   loadDepositReviews();
+  loadWithdrawalReviews();
   (function initDailyYieldAdmin() {
     const dateInput = document.getElementById("daily-yield-date");
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).split("-");
