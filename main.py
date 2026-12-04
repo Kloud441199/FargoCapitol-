@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, Column, Integer, BigInteger, String, Float, DateTime, Numeric, ForeignKey, LargeBinary, UniqueConstraint, Boolean, func, or_
+from sqlalchemy import create_engine, Column, Integer, BigInteger, String, Float, DateTime, Date, Numeric, ForeignKey, LargeBinary, UniqueConstraint, Boolean, func, or_
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
@@ -223,7 +223,7 @@ class DailyYieldRate(Base):
     id = Column(BigInteger, primary_key=True, index=True)
     plan_id = Column(BigInteger, ForeignKey("service_plans.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    payout_date = Column(DateTime(timezone=True), nullable=False, index=True)
+    payout_date = Column(Date, nullable=False, index=True)
     rate_percent = Column(Numeric(7, 4), nullable=False)
     admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     note = Column(String(500))
@@ -240,7 +240,7 @@ class DailyYieldTransaction(Base):
     amount = Column(Numeric(18, 2), nullable=False)
     rate_percent = Column(Numeric(7, 4), nullable=False, default=0)
     status = Column(String(24), nullable=False, default="completed")
-    payout_date = Column(DateTime(timezone=True), nullable=False, index=True)
+    payout_date = Column(Date, nullable=False, index=True)
     reference = Column(String(120), nullable=False, unique=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -934,7 +934,7 @@ def process_daily_yields(payout_day=None):
         if reserve is None:
             return {"processed": 0, "status": "reserve_not_initialized"}
         approved = db.query(DailyYieldRate).filter(
-            func.date(DailyYieldRate.payout_date) == payout_day
+            DailyYieldRate.payout_date == payout_day
         ).order_by(DailyYieldRate.plan_id.asc()).with_for_update().all()
         candidates = []
         total = Decimal("0.00")
@@ -950,7 +950,7 @@ def process_daily_yields(payout_day=None):
                 continue
             already = db.query(DailyYieldTransaction.id).filter(
                 DailyYieldTransaction.plan_id == plan.id,
-                DailyYieldTransaction.payout_date == payout_at,
+                DailyYieldTransaction.payout_date == payout_day,
                 DailyYieldTransaction.type == "daily_yield"
             ).first()
             if already:
@@ -974,7 +974,7 @@ def process_daily_yields(payout_day=None):
             db.add(DailyYieldTransaction(
                 user_id=plan.user_id, plan_id=plan.id, type="daily_yield",
                 amount=amount, rate_percent=pct, status="completed",
-                payout_date=payout_at, reference=reference
+                payout_date=payout_day, reference=reference
             ))
             db.add(ServiceLedger(
                 user_id=plan.user_id, plan_id=plan.id, entry_type="daily_yield",
@@ -1193,11 +1193,11 @@ def admin_daily_rate_list(payout_date: date, request: Request, db: Session = Dep
         account = db.query(User).filter(User.id == plan.user_id).first()
         rate = db.query(DailyYieldRate).filter(
             DailyYieldRate.plan_id == plan.id,
-            func.date(DailyYieldRate.payout_date) == payout_date
+            DailyYieldRate.payout_date == payout_date
         ).first()
         paid = db.query(DailyYieldTransaction.id).filter(
             DailyYieldTransaction.plan_id == plan.id,
-            DailyYieldTransaction.payout_date == datetime.combine(payout_date, time.min, tzinfo=PAYOUT_TIMEZONE),
+            DailyYieldTransaction.payout_date == payout_date,
             DailyYieldTransaction.type == "daily_yield"
         ).first()
         result.append({
@@ -1235,7 +1235,7 @@ def admin_set_daily_rate(plan_id: int, payload: DailyYieldRateInput,
         existing.updated_at = datetime.now(timezone.utc)
     else:
         db.add(DailyYieldRate(
-            plan_id=plan.id, user_id=plan.user_id, payout_date=payout_at,
+            plan_id=plan.id, user_id=plan.user_id, payout_date=payload.payout_date,
             rate_percent=Decimal(str(payload.rate_percent)).quantize(Decimal("0.0001")),
             admin_user_id=admin.id, note=payload.note.strip() or None
         ))
