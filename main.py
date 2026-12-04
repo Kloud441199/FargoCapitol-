@@ -120,6 +120,25 @@ class DepositSubmission(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class WithdrawalRequest(Base):
+    __tablename__ = "withdrawal_requests"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount_usd = Column(Numeric(14, 2), nullable=False)
+    fee_usd = Column(Numeric(14, 2), nullable=False)
+    net_usd = Column(Numeric(14, 2), nullable=False)
+    crypto = Column(String(12), nullable=False)
+    network = Column(String(20), nullable=False)
+    destination_address = Column(String(255), nullable=False)
+    status = Column(String(24), nullable=False, default="pending_review", index=True)
+    admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    review_reason = Column(String(1000))
+    txid = Column(String(200), unique=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    reviewed_at = Column(DateTime(timezone=True))
+    completed_at = Column(DateTime(timezone=True))
+
+
 class DepositReviewAudit(Base):
     __tablename__ = "deposit_review_audits"
     id = Column(BigInteger, primary_key=True, index=True)
@@ -348,6 +367,20 @@ class FundingRequestInput(BaseModel):
 
 class AdminBalanceUpdate(BaseModel):
     balance: float = Field(..., ge=0, le=1000000000)
+
+
+class WithdrawalRequestInput(BaseModel):
+    amount_usd: float = Field(..., gt=0, le=100000000)
+    crypto: str = Field(..., min_length=2, max_length=12)
+    network: str = Field(..., min_length=2, max_length=20)
+    destination_address: str = Field(..., min_length=12, max_length=255)
+
+class WithdrawalReviewInput(BaseModel):
+    action: str
+    review_reason: str = Field("", max_length=1000)
+
+class WithdrawalCompleteInput(BaseModel):
+    txid: str = Field(..., min_length=8, max_length=200)
 
 
 class DepositReviewInput(BaseModel):
@@ -591,6 +624,179 @@ def mark_all_notifications_read(user: dict = Depends(get_current_user), db: Sess
     ).update({"read": True}, synchronize_session=False)
     db.commit()
     return {"success": True}
+
+
+WITHDRAWAL_NETWORKS = {
+    "BTC": {"Bitcoin"},
+    "ETH": {"ERC20"},
+    "USDT": {"TRC20"},
+    "USDC": {"ERC20"},
+    "BNB": {"BEP20"},
+    "SOL": {"Solana"},
+}
+WITHDRAWAL_SERVICE_FEE = Decimal("0.02")
+
+def withdrawal_dict(row):
+    return {
+        "id": row.id, "amount_usd": float(row.amount_usd),
+        "fee_usd": float(row.fee_usd), "net_usd": float(row.net_usd),
+        "crypto": row.crypto, "network": row.network,
+        "destination_address": row.destination_address,
+        "status": row.status, "review_reason": row.review_reason,
+        "txid": row.txid,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+    }
+
+@app.post("/api/withdrawals", status_code=201)
+def submit_withdrawal(payload: WithdrawalRequestInput,
+                      user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    crypto = payload.crypto.strip().upper()
+    network = payload.network.strip()
+    address = payload.destination_address.strip()
+    if network not in WITHDRAWAL_NETWORKS.get(crypto, set()):
+        raise HTTPException(status_code=400, detail="The selected cryptocurrency and network do not match.")
+    if not address or len(address) < 12:
+        raise HTTPException(status_code=400, detail="Enter a valid destination wallet address.")
+    gross = Decimal(str(payload.amount_usd)).quantize(Decimal("0.01"))
+    fee = (gross * WITHDRAWAL_SERVICE_FEE).quantize(Decimal("0.01"))
+    net = gross - fee
+    if gross <= 0 or net <= 0:
+        raise HTTPException(status_code=400, detail="Withdrawal amount is too small.")
+
+    try:
+        account = db.query(User).filter(User.id == user["id"]).with_for_update().first()
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        available = Decimal(str(account.balance or 0)).quantize(Decimal("0.01"))
+        if gross > available:
+            raise HTTPException(status_code=400, detail="Insufficient available dashboard balance.")
+        account.balance = float(available - gross)
+        row = WithdrawalRequest(
+            user_id=account.id, amount_usd=gross, fee_usd=fee, net_usd=net,
+            crypto=crypto, network=network, destination_address=address,
+            status="pending_review"
+        )
+        db.add(row)
+        db.flush()
+        create_notification(
+            db, account.id, "Withdrawal request received",
+            "Your " + crypto + " withdrawal request for $" + format(gross, ".2f") +
+            " is pending administrator approval. The 2% service fee is $" + format(fee, ".2f") +
+            "; estimated payout is $" + format(net, ".2f") + ".",
+            "withdrawal"
+        )
+        db.commit()
+        db.refresh(row)
+        return {"success": True, "withdrawal": withdrawal_dict(row),
+                "available_balance": float(account.balance)}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not submit withdrawal request.")
+
+@app.get("/api/withdrawals")
+def list_my_withdrawals(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(WithdrawalRequest).filter(
+        WithdrawalRequest.user_id == user["id"]
+    ).order_by(WithdrawalRequest.created_at.desc(), WithdrawalRequest.id.desc()).limit(100).all()
+    return [withdrawal_dict(row) for row in rows]
+
+@app.get("/api/admin/withdrawals")
+def list_admin_withdrawals(request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    rows = db.query(WithdrawalRequest).order_by(
+        WithdrawalRequest.created_at.desc(), WithdrawalRequest.id.desc()
+    ).limit(500).all()
+    results = []
+    for row in rows:
+        account = db.query(User).filter(User.id == row.user_id).first()
+        item = withdrawal_dict(row)
+        item.update({"user_id": row.user_id, "user_email": account.email if account else "[deleted user]"})
+        results.append(item)
+    return results
+
+@app.post("/api/admin/withdrawals/{withdrawal_id}/review")
+def review_withdrawal(withdrawal_id: int, payload: WithdrawalReviewInput,
+                      request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    action = payload.action.strip().lower()
+    if action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="Choose approve or reject.")
+    if action == "reject" and not payload.review_reason.strip():
+        raise HTTPException(status_code=400, detail="A rejection reason is required.")
+    try:
+        row = db.query(WithdrawalRequest).filter(
+            WithdrawalRequest.id == withdrawal_id
+        ).with_for_update().first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Withdrawal request not found.")
+        if row.status != "pending_review":
+            raise HTTPException(status_code=409, detail="This request has already been reviewed.")
+        account = db.query(User).filter(User.id == row.user_id).with_for_update().first()
+        if not account:
+            raise HTTPException(status_code=404, detail="Customer account not found.")
+        row.admin_user_id = admin.id
+        row.reviewed_at = datetime.now(timezone.utc)
+        if action == "approve":
+            row.status = "approved"
+            row.review_reason = payload.review_reason.strip() or "Approved for payout."
+            create_notification(db, row.user_id, "Withdrawal approved",
+                "Your withdrawal request #" + str(row.id) + " has been approved and is awaiting payout.", "withdrawal")
+        else:
+            row.status = "rejected"
+            row.review_reason = payload.review_reason.strip()
+            restored = Decimal(str(account.balance or 0)) + Decimal(str(row.amount_usd))
+            account.balance = float(restored.quantize(Decimal("0.01")))
+            create_notification(db, row.user_id, "Withdrawal rejected",
+                "Your withdrawal request #" + str(row.id) + " was rejected. $" +
+                format(Decimal(str(row.amount_usd)), ".2f") + " has been returned to your available balance. Reason: " +
+                row.review_reason, "withdrawal")
+        db.commit()
+        return {"success": True, "withdrawal": withdrawal_dict(row),
+                "available_balance": float(account.balance)}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not review withdrawal request.")
+
+@app.post("/api/admin/withdrawals/{withdrawal_id}/complete")
+def complete_withdrawal(withdrawal_id: int, payload: WithdrawalCompleteInput,
+                         request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    txid = payload.txid.strip()
+    if not txid:
+        raise HTTPException(status_code=400, detail="Enter the blockchain transaction hash.")
+    try:
+        row = db.query(WithdrawalRequest).filter(
+            WithdrawalRequest.id == withdrawal_id
+        ).with_for_update().first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Withdrawal request not found.")
+        if row.status != "approved":
+            raise HTTPException(status_code=409, detail="Only an approved request can be marked paid.")
+        row.status = "completed"
+        row.txid = txid
+        row.admin_user_id = admin.id
+        row.completed_at = datetime.now(timezone.utc)
+        create_notification(db, row.user_id, "Withdrawal sent",
+            "Your withdrawal request #" + str(row.id) + " was marked as sent. TXID: " + txid, "withdrawal")
+        db.commit()
+        return {"success": True, "withdrawal": withdrawal_dict(row)}
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That transaction hash is already linked to another withdrawal.")
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not complete withdrawal record.")
 
 
 @app.post("/api/deposits/submit", status_code=201)
