@@ -882,3 +882,84 @@ html[data-theme="light"] .auth-bg{
 .success-box{background:rgba(49,196,141,.10);border-color:var(--tick-up);color:#72dfb5}
 tr:hover td{background:rgba(49,196,141,.035)}
 html[data-theme="light"] tr:hover td{background:rgba(8,127,91,.04)}
+
+
+/* ============================================================
+   FARGO CAPITOL — GLOBAL POLISH & MOBILE TAP CLEANUP
+   Shared by landing, login, signup, dashboard and admin pages.
+   ============================================================ */
+html {
+  -webkit-tap-highlight-color: transparent;
+  scroll-behavior: smooth;
+}
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+*, *::before, *::after {
+  -webkit-tap-highlight-color: transparent;
+}
+a, button, [role="button"], summary, .btn, .tab,
+.sb-link, .sb-sub-link, .qa-tile, .tb-user-chip,
+.tb-icon-btn, .mobile-nav button, input, select, textarea {
+  -webkit-tap-highlight-color: transparent !important;
+  touch-action: manipulation;
+}
+a:focus:not(:focus-visible),
+button:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible),
+summary:focus:not(:focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+a:focus-visible,
+button:focus-visible,
+[role="button"]:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent-light, #53d6a6) !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px rgba(49,196,141,.12) !important;
+}
+button, a, [role="button], .btn, .tab,
+.card, .auth-card, .section-card, .plan-card,
+.wallet-card, .tc-card, .qa-tile, .sb-link, .sb-sub-link {
+  transition:
+    color .18s ease,
+    background-color .18s ease,
+    border-color .18s ease,
+    box-shadow .18s ease,
+    transform .18s ease;
+}
+button:active, .btn:active, .tab:active,
+[role="button"]:active, .qa-tile:active {
+  transform: scale(.985);
+}
+button:disabled, .btn:disabled {
+  transform: none !important;
+  cursor: not-allowed;
+}
+::selection {
+  color: #071b14;
+  background: rgba(83,214,166,.35);
+}
+:where(input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent-light, #53d6a6);
+  outline-offset: 1px;
+  border-color: var(--input-border-focus, #31c48d);
+}
+:where(.card, .auth-card, .section-card, .plan-card, .wallet-card, .tc-card) {
+  transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+@media (hover:hover) {
+  :where(.card, .section-card, .plan-card, .wallet-card, .tc-card):hover {
+    border-color: rgba(49,196,141,.28);
+    box-shadow: 0 12px 32px rgba(0,0,0,.10);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
