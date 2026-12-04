@@ -1261,6 +1261,7 @@ def admin_list_services(request: Request, db: Session = Depends(get_db)):
 def admin_add_service_performance(plan_id: int, payload: ServicePerformanceInput,
                                   request: Request, db: Session = Depends(get_db)):
     admin = require_admin(request, db)
+    raise HTTPException(status_code=410, detail="Daily performance is now managed through scheduled, reserve-backed daily rates.")
     if not math.isfinite(payload.gross_result) or not math.isfinite(payload.fee_percent):
         raise HTTPException(status_code=400, detail="Enter valid performance values.")
     try:
