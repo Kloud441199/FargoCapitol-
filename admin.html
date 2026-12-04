@@ -324,16 +324,24 @@
   </div>
 
   <div class="terminal-box" id="services-management">
-    <h2>[ SERVICES_PLAN_MANAGEMENT ]</h2>
-    <div class="log-line">Record actual daily gross profit or loss. Positive results have the configured company fee deducted automatically; losses are recorded without a fee. Do not enter estimated or guaranteed returns.</div>
-    <div id="service-admin-status" class="log-line" role="status">[ LOADING SERVICE PLANS... ]</div>
-    <div class="table-wrapper">
-      <table class="wallet-table">
-        <thead><tr><th>USER / PLAN</th><th>TERM / EXPIRY</th><th>SERVICES BALANCE</th><th>GROSS RESULT (USD)</th><th>COMPANY FEE %</th><th>ADMIN NOTE</th><th>ACTION</th></tr></thead>
-        <tbody id="service-plan-body"><tr><td colspan="7">[ LOADING... ]</td></tr></tbody>
-      </table>
+    <h2>[ DAILY YIELD MANAGEMENT ]</h2>
+    <div class="log-line">Set the approved daily profit percentage for each active user plan. Rates saved for a future payout date are processed once at 00:00 Washington, DC time. Each payout is checked against the funded company reserve.</div>
+    <div class="log-line" style="margin:12px 0;">PAYOUT DATE (America/New_York): <input id="daily-yield-date" type="date" style="background:#050805;color:#00ff41;border:1px solid #087b20;padding:8px;"> <button class="action-btn" id="daily-yield-load" type="button">LOAD USERS</button></div>
+    <div id="service-admin-status" class="log-line" role="status">[ LOADING ACTIVE PLANS... ]</div>
+    <div class="table-wrapper"><table class="wallet-table">
+      <thead><tr><th>USER / PLAN</th><th>TERM / EXPIRY</th><th>SERVICES BALANCE</th><th>APPROVED DAILY %</th><th>ADMIN NOTE</th><th>STATUS</th><th>ACTION</th></tr></thead>
+      <tbody id="service-plan-body"><tr><td colspan="7">[ LOADING... ]</td></tr></tbody>
+    </table></div>
+    <div class="terminal-box" style="margin-top:16px;">
+      <h2>[ COMPANY RESERVE ]</h2>
+      <div id="reserve-status" class="log-line">[ LOADING RESERVE BALANCE... ]</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input id="reserve-fund-amount" type="number" min="0.01" step="0.01" placeholder="Amount to add (USD)" style="max-width:220px;background:#050805;color:#00ff41;border:1px solid #087b20;padding:9px;">
+        <input id="reserve-fund-note" type="text" maxlength="500" placeholder="Treasury funding reference" style="min-width:200px;background:#050805;color:#00ff41;border:1px solid #087b20;padding:9px;">
+        <button class="action-btn" id="reserve-fund-submit" type="button">RECORD RESERVE FUNDING</button>
+      </div>
     </div>
-    <div id="service-performance-audit" class="log-line" style="margin-top:10px;">Performance entries are recorded in the database audit ledger.</div>
+    <div id="service-performance-audit" class="log-line" style="margin-top:10px;">Each payout is recorded in the user transaction history, Services ledger, and reserve ledger. Duplicate processing is prevented.</div>
   </div>
   <div class="terminal-box" id="wallet-manager">
     <h2>[ DEPOSIT_WALLET_MANAGER ]</h2>
@@ -796,21 +804,23 @@
       document.getElementById("wallet-table-body").textContent = "[ WALLET CONFIGURATION COULD NOT BE LOADED ]";
     }
   }
+  function selectedPayoutDate() {
+    const el = document.getElementById("daily-yield-date");
+    return el && el.value ? el.value : "";
+  }
   async function loadServicePlans() {
     const body = document.getElementById("service-plan-body");
-    const status = document.getElementById("service-admin-status");
+    const date = selectedPayoutDate();
+    if (!date) { setServiceAdminStatus("Choose a payout date first.", true); return; }
     try {
-      const response = await fetch("/api/admin/services", {
+      const response = await fetch("/api/admin/services/daily-rates?payout_date=" + encodeURIComponent(date), {
         headers: { "Authorization": "Bearer " + adminToken(), "Cache-Control": "no-store" }
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || "Could not load service plans");
       body.textContent = "";
-      const active = data.filter(plan => plan.status === "active");
-      if (!active.length) {
-        body.innerHTML = '<tr><td colspan="7">[ NO ACTIVE SERVICE PLANS ]</td></tr>';
-      }
-      active.forEach(plan => {
+      if (!data.length) body.innerHTML = '<tr><td colspan="7">[ NO ACTIVE PLANS FOR THIS DATE ]</td></tr>';
+      data.forEach(plan => {
         const tr = document.createElement("tr");
         const user = document.createElement("td");
         user.textContent = "#" + plan.user_id + " / " + plan.username + " (" + plan.email + ") · " + plan.plan_name;
@@ -821,48 +831,81 @@
         const balance = document.createElement("td");
         balance.textContent = "$" + Number(plan.current_balance).toFixed(2);
         tr.appendChild(balance);
-        const grossCell = document.createElement("td");
-        const gross = document.createElement("input");
-        gross.type = "number"; gross.step = "0.01"; gross.placeholder = "e.g. 25 or -10";
-        gross.style.cssText = "width:125px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
-        grossCell.appendChild(gross); tr.appendChild(grossCell);
-        const feeCell = document.createElement("td");
-        const fee = document.createElement("input");
-        fee.type = "number"; fee.min = "0"; fee.max = "100"; fee.step = "0.01";
-        fee.value = Number(plan.company_fee_percent || 0) > 0 ? Number(plan.company_fee_percent).toFixed(2) : ""; fee.placeholder = "Required";
-        fee.style.cssText = "width:75px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
-        feeCell.appendChild(fee); tr.appendChild(feeCell);
+        const rateCell = document.createElement("td");
+        const rate = document.createElement("input");
+        rate.type = "number"; rate.min = "0"; rate.max = "100"; rate.step = "0.0001";
+        rate.placeholder = "e.g. 2.5"; rate.value = plan.rate_percent == null ? "" : Number(plan.rate_percent).toString();
+        rate.style.cssText = "width:110px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
+        rate.disabled = plan.already_paid;
+        rateCell.appendChild(rate); tr.appendChild(rateCell);
         const noteCell = document.createElement("td");
         const note = document.createElement("input");
-        note.type = "text"; note.maxLength = 1000; note.placeholder = "Optional factual note";
+        note.type = "text"; note.maxLength = 500; note.placeholder = "Daily result reference / note";
+        note.value = plan.rate_note || "";
         note.style.cssText = "width:180px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
+        note.disabled = plan.already_paid;
         noteCell.appendChild(note); tr.appendChild(noteCell);
+        const status = document.createElement("td");
+        status.textContent = plan.already_paid ? "PAID" : (plan.rate_percent == null ? "NOT SET" : "READY");
+        tr.appendChild(status);
         const action = document.createElement("td");
         const save = document.createElement("button");
-        save.type = "button"; save.className = "action-btn"; save.textContent = "POST RESULT";
+        save.type = "button"; save.className = "action-btn";
+        save.textContent = plan.rate_percent == null ? "SAVE RATE" : "UPDATE RATE";
+        save.disabled = plan.already_paid;
         save.addEventListener("click", async () => {
-          const grossValue = Number(gross.value), feeValue = Number(fee.value);
-          if (gross.value.trim() === "" || fee.value.trim() === "" || !Number.isFinite(grossValue) || !Number.isFinite(feeValue) || feeValue < 0 || feeValue > 100) {
-            setServiceAdminStatus("Enter a valid gross profit/loss and company fee between 0% and 100%.", true); return;
+          const value = Number(rate.value);
+          if (rate.value.trim() === "" || !Number.isFinite(value) || value < 0 || value > 100) {
+            setServiceAdminStatus("Enter an approved percentage between 0 and 100.", true); return;
           }
-          if (!window.confirm("Post gross result $" + grossValue.toFixed(2) + " to " + plan.username + " / " + plan.plan_name + "? The system will calculate the company fee and user's net result.")) return;
+          if (!window.confirm("Save " + value + "% for " + plan.username + " / " + plan.plan_name + " on " + date + "? It will be applied to the original plan allocation at midnight if reserve funds are sufficient.")) return;
           save.disabled = true;
           try {
-            const result = await fetch("/api/admin/services/" + encodeURIComponent(plan.id) + "/performance", {
+            const result = await fetch("/api/admin/services/" + encodeURIComponent(plan.id) + "/daily-rate", {
               method: "POST",
               headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
-              body: JSON.stringify({ gross_result: grossValue, fee_percent: feeValue, note: note.value.trim() })
+              body: JSON.stringify({ payout_date: date, rate_percent: value, note: note.value.trim() })
             });
             const payload = await result.json().catch(() => ({}));
-            if (!result.ok) throw new Error(payload.detail || "Could not post performance");
-            setServiceAdminStatus("Posted. Gross: $" + Number(payload.gross_result).toFixed(2) + " · Fee: $" + Number(payload.company_fee).toFixed(2) + " · Net: $" + Number(payload.net_result).toFixed(2) + " · New Services balance: $" + Number(payload.current_balance).toFixed(2));
+            if (!result.ok) throw new Error(payload.detail || "Could not save daily rate");
+            setServiceAdminStatus("Saved " + value + "% for user " + plan.username + " on " + date + ". You can update it until the payout date begins.");
             await loadServicePlans();
           } catch (error) { setServiceAdminStatus(error.message, true); save.disabled = false; }
         });
         action.appendChild(save); tr.appendChild(action); body.appendChild(tr);
       });
-      status.textContent = "[ " + active.length + " ACTIVE PLAN(S) · " + data.length + " TOTAL ]";
+      setServiceAdminStatus(data.length + " active plan(s) found for " + date + " · " + data.filter(p => p.already_paid).length + " already paid.");
     } catch (error) { setServiceAdminStatus(error.message, true); body.innerHTML = '<tr><td colspan="7">[ FAILED TO LOAD SERVICE PLANS ]</td></tr>'; }
+  }
+  async function loadReserveStatus() {
+    const el = document.getElementById("reserve-status");
+    try {
+      const response = await fetch("/api/admin/reserve/status", { headers: { "Authorization": "Bearer " + adminToken(), "Cache-Control": "no-store" } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || "Could not load reserve");
+      el.textContent = "[ CURRENT RESERVE ] $" + Number(data.total_balance || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+    } catch (error) { el.textContent = "[ ERROR ] " + error.message; }
+  }
+  async function fundCompanyReserve() {
+    const amount = Number(document.getElementById("reserve-fund-amount").value);
+    const description = document.getElementById("reserve-fund-note").value.trim() || "Treasury reserve funding";
+    if (!Number.isFinite(amount) || amount <= 0) { document.getElementById("reserve-status").textContent = "[ ERROR ] Enter a valid reserve funding amount."; return; }
+    if (!window.confirm("Record $" + amount.toFixed(2) + " as company reserve funding? Only record funds actually deposited into the treasury.")) return;
+    const button = document.getElementById("reserve-fund-submit");
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/admin/reserve/fund", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + adminToken(), "Content-Type": "application/json" },
+        body: JSON.stringify({ amount, description })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || "Could not record reserve funding");
+      document.getElementById("reserve-fund-amount").value = "";
+      document.getElementById("reserve-fund-note").value = "";
+      await loadReserveStatus();
+    } catch (error) { document.getElementById("reserve-status").textContent = "[ ERROR ] " + error.message; }
+    finally { button.disabled = false; }
   }
   function setServiceAdminStatus(message, isError) {
     const el = document.getElementById("service-admin-status");
@@ -872,7 +915,17 @@
 
   loadWallets();
   loadDepositReviews();
-  loadServicePlans();
+  (function initDailyYieldAdmin() {
+    const dateInput = document.getElementById("daily-yield-date");
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).split("-");
+    const tomorrow = new Date(Date.UTC(Number(parts[0]), Number(parts[1])-1, Number(parts[2])+1));
+    dateInput.value = tomorrow.toISOString().slice(0,10);
+    document.getElementById("daily-yield-load").addEventListener("click", loadServicePlans);
+    dateInput.addEventListener("change", loadServicePlans);
+    document.getElementById("reserve-fund-submit").addEventListener("click", fundCompanyReserve);
+    loadServicePlans();
+    loadReserveStatus();
+  })();
 
 </script>
 </body>
