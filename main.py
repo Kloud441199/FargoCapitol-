@@ -324,6 +324,7 @@ SECRET_KEY = os.getenv("JWT_SECRET")
 if not SECRET_KEY:
     raise RuntimeError("JWT_SECRET environment variable is not set")
 ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 30
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 def get_password_hash(password):
@@ -480,13 +481,15 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_user)
 
+    token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     token = jwt.encode(
-        {"sub": new_user.email, "role": new_user.role},
+        {"sub": new_user.email, "role": new_user.role, "exp": token_expires_at},
         SECRET_KEY,
         algorithm=ALGORITHM
     )
     return {
         "token": token,
+        "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         "user": {
             "id": new_user.id,
             "email": new_user.email,
@@ -555,10 +558,12 @@ def login(user: UserLogin, request: Request, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(db_user)
 
-    token = jwt.encode({"sub": db_user.email, "role": db_user.role}, SECRET_KEY, algorithm=ALGORITHM)
+    token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    token = jwt.encode({"sub": db_user.email, "role": db_user.role, "exp": token_expires_at}, SECRET_KEY, algorithm=ALGORITHM)
 
     return {
         "token": token,
+        "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         "user": {
             "id": db_user.id,
             "email": db_user.email,
