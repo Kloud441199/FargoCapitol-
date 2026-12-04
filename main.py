@@ -879,7 +879,8 @@ async def submit_deposit(
 def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     # Mature plans first so expired allocations are returned before calculating net worth.
     mature_service_plans(db, user_id=user["id"])
-    account_balance = float(user.get("balance") or 0)
+    refreshed_user = db.query(User).filter(User.id == user["id"]).first()
+    account_balance = float(refreshed_user.balance or 0) if refreshed_user else 0.0
     plans = db.query(ServicePlan).filter(
         ServicePlan.user_id == user["id"],
         ServicePlan.status == "active"
