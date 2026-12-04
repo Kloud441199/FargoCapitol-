@@ -329,7 +329,7 @@
     <div class="log-line" style="margin:12px 0;">PAYOUT DATE (America/New_York): <input id="daily-yield-date" type="date" style="background:#050805;color:#00ff41;border:1px solid #087b20;padding:8px;"> <button class="action-btn" id="daily-yield-load" type="button">LOAD USERS</button></div>
     <div id="service-admin-status" class="log-line" role="status">[ LOADING ACTIVE PLANS... ]</div>
     <div class="table-wrapper"><table class="wallet-table">
-      <thead><tr><th>USER / PLAN</th><th>TERM / EXPIRY</th><th>SERVICES BALANCE</th><th>APPROVED DAILY %</th><th>ADMIN NOTE</th><th>STATUS</th><th>ACTION</th></tr></thead>
+      <thead><tr><th>USER / PLAN</th><th>TERM / EXPIRY</th><th>SERVICES BALANCE</th><th>INVESTED AMOUNT USD</th><th>ROI %</th><th>AMOUNT USD</th><th>ADMIN NOTE</th><th>STATUS</th><th>ACTION</th></tr></thead>
       <tbody id="service-plan-body"><tr><td colspan="7">[ LOADING... ]</td></tr></tbody>
     </table></div>
     <div class="terminal-box" style="margin-top:16px;">
@@ -819,7 +819,7 @@
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || "Could not load service plans");
       body.textContent = "";
-      if (!data.length) body.innerHTML = '<tr><td colspan="7">[ NO ACTIVE PLANS FOR THIS DATE ]</td></tr>';
+      if (!data.length) body.innerHTML = '<tr><td colspan="9">[ NO ACTIVE PLANS FOR THIS DATE ]</td></tr>';
       data.forEach(plan => {
         const tr = document.createElement("tr");
         const user = document.createElement("td");
@@ -831,13 +831,28 @@
         const balance = document.createElement("td");
         balance.textContent = "$" + Number(plan.current_balance).toFixed(2);
         tr.appendChild(balance);
+        const investedAmount = Number(plan.allocation_amount || 0);
+        const investedCell = document.createElement("td");
+        investedCell.textContent = "$" + investedAmount.toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+        tr.appendChild(investedCell);
         const rateCell = document.createElement("td");
         const rate = document.createElement("input");
         rate.type = "number"; rate.min = "0"; rate.max = "100"; rate.step = "0.0001";
-        rate.placeholder = "e.g. 2.5"; rate.value = plan.rate_percent == null ? "" : Number(plan.rate_percent).toString();
-        rate.style.cssText = "width:110px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
+        rate.placeholder = "e.g. 2"; rate.value = plan.rate_percent == null ? "" : Number(plan.rate_percent).toString();
+        rate.style.cssText = "width:90px;padding:8px;background:#050805;color:#00ff41;border:1px solid #087b20;";
         rate.disabled = plan.already_paid;
         rateCell.appendChild(rate); tr.appendChild(rateCell);
+        const amountCell = document.createElement("td");
+        const amountPreview = document.createElement("strong");
+        const updateAmountPreview = () => {
+          const pct = Number(rate.value);
+          const amount = rate.value.trim() !== "" && Number.isFinite(pct) && pct >= 0
+            ? Math.round((investedAmount * pct / 100 + Number.EPSILON) * 100) / 100 : 0;
+          amountPreview.textContent = "$" + amount.toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+        };
+        rate.addEventListener("input", updateAmountPreview);
+        updateAmountPreview();
+        amountCell.appendChild(amountPreview); tr.appendChild(amountCell);
         const noteCell = document.createElement("td");
         const note = document.createElement("input");
         note.type = "text"; note.maxLength = 500; note.placeholder = "Daily result reference / note";
@@ -875,7 +890,7 @@
         action.appendChild(save); tr.appendChild(action); body.appendChild(tr);
       });
       setServiceAdminStatus(data.length + " active plan(s) found for " + date + " · " + data.filter(p => p.already_paid).length + " already paid.");
-    } catch (error) { setServiceAdminStatus(error.message, true); body.innerHTML = '<tr><td colspan="7">[ FAILED TO LOAD SERVICE PLANS ]</td></tr>'; }
+    } catch (error) { setServiceAdminStatus(error.message, true); body.innerHTML = '<tr><td colspan="9">[ FAILED TO LOAD SERVICE PLANS ]</td></tr>'; }
   }
   async function loadReserveStatus() {
     const el = document.getElementById("reserve-status");
