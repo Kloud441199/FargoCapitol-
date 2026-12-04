@@ -876,14 +876,42 @@ async def submit_deposit(
 
 # --- 6B. DASHBOARD ACCOUNT DATA ---
 @app.get("/api/portfolio")
-def get_portfolio(user: dict = Depends(get_current_user)):
-    balance = float(user.get("balance") or 0)
+def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    # Mature plans first so expired allocations are returned before calculating net worth.
+    mature_service_plans(db, user_id=user["id"])
+    account_balance = float(user.get("balance") or 0)
+    plans = db.query(ServicePlan).filter(
+        ServicePlan.user_id == user["id"],
+        ServicePlan.status == "active"
+    ).order_by(ServicePlan.created_at.desc()).all()
+    service_balance = sum(
+        (Decimal(str(plan.current_balance or 0)) for plan in plans),
+        Decimal("0.00")
+    )
+    service_value = float(service_balance.quantize(Decimal("0.01")))
+    # No exchange/custody integration currently verifies crypto balances.
+    verified_crypto_balance = 0.0
+    portfolio_value = round(account_balance + service_value + verified_crypto_balance, 2)
     return {
         "account": {
-            "available_balance": balance,
-            "cash_balance": balance,
-            "balance": balance,
+            "available_balance": round(account_balance, 2),
+            "cash_balance": round(account_balance, 2),
+            "service_balance": service_value,
+            "verified_crypto_balance": verified_crypto_balance,
+            "portfolio_value": portfolio_value,
+            "balance": round(account_balance, 2),
+            "cost_basis": None,
         },
+        "service_plans": [{
+            "id": plan.id,
+            "plan_name": plan.plan_name,
+            "allocation_amount": float(plan.allocation_amount),
+            "current_balance": float(plan.current_balance),
+            "term_days": plan.term_days,
+            "starts_at": plan.starts_at.isoformat(),
+            "expires_at": plan.expires_at.isoformat(),
+            "status": plan.status,
+        } for plan in plans],
         "positions": [],
         "unrealized_pl": None,
     }
