@@ -230,6 +230,19 @@ class DailyYieldRate(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
+class DailyYieldRateAudit(Base):
+    __tablename__ = "daily_yield_rate_audits"
+    id = Column(BigInteger, primary_key=True, index=True)
+    plan_id = Column(BigInteger, ForeignKey("service_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    payout_date = Column(Date, nullable=False, index=True)
+    old_rate_percent = Column(Numeric(7, 4))
+    new_rate_percent = Column(Numeric(7, 4), nullable=False)
+    note = Column(String(500))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class DailyYieldTransaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (UniqueConstraint("plan_id", "payout_date", "type", name="uq_daily_yield_transaction"),)
@@ -1016,6 +1029,7 @@ async def scheduled_daily_yield_job():
 @app.on_event("startup")
 async def start_service_maturity_worker():
     asyncio.create_task(service_maturity_worker())
+    asyncio.create_task(scheduled_daily_yield_job())  # catch up today if the web service restarted after midnight
     if not payout_scheduler.running:
         payout_scheduler.add_job(
             scheduled_daily_yield_job,
@@ -1229,17 +1243,23 @@ def admin_set_daily_rate(plan_id: int, payload: DailyYieldRateInput,
     existing = db.query(DailyYieldRate).filter(
         DailyYieldRate.plan_id == plan.id, func.date(DailyYieldRate.payout_date) == payload.payout_date
     ).with_for_update().first()
+    new_rate = Decimal(str(payload.rate_percent)).quantize(Decimal("0.0001"))
+    old_rate = Decimal(str(existing.rate_percent)).quantize(Decimal("0.0001")) if existing else None
     if existing:
-        existing.rate_percent = Decimal(str(payload.rate_percent)).quantize(Decimal("0.0001"))
+        existing.rate_percent = new_rate
         existing.admin_user_id = admin.id
         existing.note = payload.note.strip() or None
         existing.updated_at = datetime.now(timezone.utc)
     else:
         db.add(DailyYieldRate(
             plan_id=plan.id, user_id=plan.user_id, payout_date=payload.payout_date,
-            rate_percent=Decimal(str(payload.rate_percent)).quantize(Decimal("0.0001")),
-            admin_user_id=admin.id, note=payload.note.strip() or None
+            rate_percent=new_rate, admin_user_id=admin.id, note=payload.note.strip() or None
         ))
+    db.add(DailyYieldRateAudit(
+        plan_id=plan.id, user_id=plan.user_id, admin_user_id=admin.id,
+        payout_date=payload.payout_date, old_rate_percent=old_rate,
+        new_rate_percent=new_rate, note=payload.note.strip() or None
+    ))
     db.commit()
     return {"success": True, "plan_id": plan.id, "payout_date": payload.payout_date.isoformat(),
             "rate_percent": payload.rate_percent}
