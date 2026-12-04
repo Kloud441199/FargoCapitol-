@@ -7,3 +7,4 @@ python-jose
 pydantic
 psycopg[binary]
 python-multipart
+APScheduler==3.11.0
