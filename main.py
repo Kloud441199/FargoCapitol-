@@ -9,8 +9,11 @@ from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from sqlalchemy.exc import IntegrityError
 from passlib.context import CryptContext
 from jose import jwt
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date, time
+from zoneinfo import ZoneInfo
 from decimal import Decimal
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 import math
 import asyncio
 from urllib.request import Request as URLRequest, urlopen
@@ -195,6 +198,53 @@ class ServiceLedger(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class CompanyReserve(Base):
+    __tablename__ = "company_reserve"
+    id = Column(Integer, primary_key=True)
+    total_balance = Column(Numeric(18, 2), nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+class ReserveLedger(Base):
+    __tablename__ = "reserve_ledger"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    admin_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    amount = Column(Numeric(18, 2), nullable=False)
+    type = Column(String(12), nullable=False)
+    description = Column(String(500), nullable=False)
+    reference = Column(String(120))
+    balance_before = Column(Numeric(18, 2), nullable=False)
+    balance_after = Column(Numeric(18, 2), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+class DailyYieldRate(Base):
+    __tablename__ = "daily_yield_rates"
+    __table_args__ = (UniqueConstraint("plan_id", "payout_date", name="uq_daily_yield_plan_date"),)
+    id = Column(BigInteger, primary_key=True, index=True)
+    plan_id = Column(BigInteger, ForeignKey("service_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    payout_date = Column(DateTime(timezone=True), nullable=False, index=True)
+    rate_percent = Column(Numeric(7, 4), nullable=False)
+    admin_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    note = Column(String(500))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+class DailyYieldTransaction(Base):
+    __tablename__ = "transactions"
+    __table_args__ = (UniqueConstraint("plan_id", "payout_date", "type", name="uq_daily_yield_transaction"),)
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_id = Column(BigInteger, ForeignKey("service_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    type = Column(String(32), nullable=False)
+    amount = Column(Numeric(18, 2), nullable=False)
+    rate_percent = Column(Numeric(7, 4), nullable=False, default=0)
+    status = Column(String(24), nullable=False, default="completed")
+    payout_date = Column(DateTime(timezone=True), nullable=False, index=True)
+    reference = Column(String(120), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class LoanApplication(Base):
     __tablename__ = "loan_applications"
     
@@ -298,6 +348,15 @@ class ServicePerformanceInput(BaseModel):
     gross_result: float = Field(..., ge=-100000000, le=100000000)
     fee_percent: float = Field(20, ge=0, le=100)
     note: str = Field("", max_length=1000)
+
+class DailyYieldRateInput(BaseModel):
+    payout_date: date
+    rate_percent: float = Field(..., ge=0, le=100)
+    note: str = Field("", max_length=500)
+
+class ReserveFundInput(BaseModel):
+    amount: float = Field(..., gt=0, le=100000000000)
+    description: str = Field("Treasury reserve funding", min_length=3, max_length=500)
 
 class LoanApplicationInput(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=160)
@@ -860,9 +919,118 @@ async def service_maturity_worker():
             db.close()
         await asyncio.sleep(60)
 
+# Midnight distribution runs on the Washington, DC local calendar.
+PAYOUT_TIMEZONE = ZoneInfo("America/New_York")
+payout_scheduler = AsyncIOScheduler(timezone=PAYOUT_TIMEZONE)
+
+def process_daily_yields(payout_day=None):
+    """Distribute only admin-approved daily rates, once per plan and payout date."""
+    payout_day = payout_day or datetime.now(PAYOUT_TIMEZONE).date()
+    payout_at = datetime.combine(payout_day, time.min, tzinfo=PAYOUT_TIMEZONE)
+    db = SessionLocal()
+    try:
+        # Lock the single reserve row before calculating and moving any money.
+        reserve = db.query(CompanyReserve).filter(CompanyReserve.id == 1).with_for_update().first()
+        if reserve is None:
+            return {"processed": 0, "status": "reserve_not_initialized"}
+        approved = db.query(DailyYieldRate).filter(
+            func.date(DailyYieldRate.payout_date) == payout_day
+        ).order_by(DailyYieldRate.plan_id.asc()).with_for_update().all()
+        candidates = []
+        total = Decimal("0.00")
+        for rate in approved:
+            plan = db.query(ServicePlan).filter(
+                ServicePlan.id == rate.plan_id,
+                ServicePlan.user_id == rate.user_id,
+                ServicePlan.status == "active",
+                ServicePlan.starts_at <= payout_at,
+                ServicePlan.expires_at > payout_at
+            ).with_for_update().first()
+            if not plan:
+                continue
+            already = db.query(DailyYieldTransaction.id).filter(
+                DailyYieldTransaction.plan_id == plan.id,
+                DailyYieldTransaction.payout_date == payout_at,
+                DailyYieldTransaction.type == "daily_yield"
+            ).first()
+            if already:
+                continue
+            pct = Decimal(str(rate.rate_percent)).quantize(Decimal("0.0001"))
+            amount = (Decimal(str(plan.allocation_amount)) * pct / Decimal("100")).quantize(Decimal("0.01"))
+            if amount <= 0:
+                continue
+            candidates.append((rate, plan, pct, amount))
+            total += amount
+        available = Decimal(str(reserve.total_balance or 0)).quantize(Decimal("0.01"))
+        if total > available:
+            db.rollback()
+            return {"processed": 0, "status": "insufficient_reserve", "required": float(total), "available": float(available)}
+        reserve_before = available
+        for rate, plan, pct, amount in candidates:
+            before = Decimal(str(plan.current_balance)).quantize(Decimal("0.01"))
+            after = (before + amount).quantize(Decimal("0.01"))
+            plan.current_balance = after
+            reference = "DY-" + str(plan.id) + "-" + payout_day.isoformat()
+            db.add(DailyYieldTransaction(
+                user_id=plan.user_id, plan_id=plan.id, type="daily_yield",
+                amount=amount, rate_percent=pct, status="completed",
+                payout_date=payout_at, reference=reference
+            ))
+            db.add(ServiceLedger(
+                user_id=plan.user_id, plan_id=plan.id, entry_type="daily_yield",
+                amount=amount, fee_amount=Decimal("0.00"), balance_before=before,
+                balance_after=after,
+                description="Approved daily yield " + format(float(pct), ".4f") +
+                            "% of original allocation for " + payout_day.isoformat()
+            ))
+            create_notification(
+                db, plan.user_id, "Daily Yield Credited",
+                format(float(amount), ",.2f") + " USD was added to your Services balance for " +
+                payout_day.isoformat() + ". Updated Services balance: " +
+                format(float(after), ",.2f") + " USD.", "service"
+            )
+        if candidates:
+            reserve_after = (available - total).quantize(Decimal("0.01"))
+            reserve.total_balance = reserve_after
+            db.add(ReserveLedger(
+                amount=total, type="debit",
+                description="Daily yield distribution for " + payout_day.isoformat(),
+                reference="DAILY-YIELD-" + payout_day.isoformat(),
+                balance_before=reserve_before, balance_after=reserve_after
+            ))
+        db.commit()
+        return {"processed": len(candidates), "total": float(total), "status": "completed"}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+async def scheduled_daily_yield_job():
+    try:
+        result = await asyncio.to_thread(process_daily_yields)
+        print("Daily yield scheduler:", result)
+    except Exception as exc:
+        print("Daily yield scheduler failed:", str(exc))
+
 @app.on_event("startup")
 async def start_service_maturity_worker():
     asyncio.create_task(service_maturity_worker())
+    if not payout_scheduler.running:
+        payout_scheduler.add_job(
+            scheduled_daily_yield_job,
+            CronTrigger(hour=0, minute=0, timezone=PAYOUT_TIMEZONE),
+            id="daily_yield_distribution",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True
+        )
+        payout_scheduler.start()
+
+@app.on_event("shutdown")
+async def stop_payout_scheduler():
+    if payout_scheduler.running:
+        payout_scheduler.shutdown(wait=False)
 
 
 @app.get("/api/services")
@@ -963,6 +1131,117 @@ def early_withdraw_service(plan_id: int, user: dict = Depends(get_current_user),
     except Exception:
         db.rollback()
         raise HTTPException(status_code=500, detail="Early withdrawal failed. No funds were moved.")
+
+@app.get("/api/daily-yields")
+def get_user_daily_yields(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(DailyYieldTransaction).filter(
+        DailyYieldTransaction.user_id == user["id"],
+        DailyYieldTransaction.type == "daily_yield",
+        DailyYieldTransaction.status == "completed"
+    ).order_by(DailyYieldTransaction.payout_date.desc()).limit(180).all()
+    return {
+        "total": float(sum((Decimal(str(row.amount)) for row in rows), Decimal("0.00"))),
+        "entries": [{
+            "id": row.id, "plan_id": row.plan_id, "amount": float(row.amount),
+            "rate_percent": float(row.rate_percent), "payout_date": row.payout_date.isoformat(),
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "reference": row.reference
+        } for row in rows]
+    }
+
+@app.get("/api/admin/reserve/status")
+def admin_reserve_status(request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    row = db.query(CompanyReserve).filter(CompanyReserve.id == 1).first()
+    return {"total_balance": float(row.total_balance) if row else 0.0}
+
+@app.post("/api/admin/reserve/fund")
+def admin_fund_reserve(payload: ReserveFundInput, request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    amount = Decimal(str(payload.amount)).quantize(Decimal("0.01"))
+    try:
+        row = db.query(CompanyReserve).filter(CompanyReserve.id == 1).with_for_update().first()
+        if row is None:
+            row = CompanyReserve(id=1, total_balance=Decimal("0.00"))
+            db.add(row)
+            db.flush()
+        before = Decimal(str(row.total_balance or 0)).quantize(Decimal("0.01"))
+        after = before + amount
+        row.total_balance = after
+        db.add(ReserveLedger(
+            admin_user_id=admin.id, amount=amount, type="credit",
+            description=payload.description.strip(),
+            reference="RESERVE-FUND-" + str(admin.id) + "-" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f"),
+            balance_before=before, balance_after=after
+        ))
+        db.commit()
+        return {"success": True, "total_balance": float(after)}
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Reserve funding could not be recorded.")
+
+@app.get("/api/admin/services/daily-rates")
+def admin_daily_rate_list(payout_date: date, request: Request, db: Session = Depends(get_db)):
+    require_admin(request, db)
+    rows = db.query(ServicePlan).filter(
+        ServicePlan.status == "active",
+        ServicePlan.starts_at < datetime.combine(payout_date, time.min, tzinfo=PAYOUT_TIMEZONE),
+        ServicePlan.expires_at > datetime.combine(payout_date, time.min, tzinfo=PAYOUT_TIMEZONE)
+    ).order_by(ServicePlan.created_at.desc()).limit(500).all()
+    result = []
+    for plan in rows:
+        account = db.query(User).filter(User.id == plan.user_id).first()
+        rate = db.query(DailyYieldRate).filter(
+            DailyYieldRate.plan_id == plan.id,
+            func.date(DailyYieldRate.payout_date) == payout_date
+        ).first()
+        paid = db.query(DailyYieldTransaction.id).filter(
+            DailyYieldTransaction.plan_id == plan.id,
+            DailyYieldTransaction.payout_date == datetime.combine(payout_date, time.min, tzinfo=PAYOUT_TIMEZONE),
+            DailyYieldTransaction.type == "daily_yield"
+        ).first()
+        result.append({
+            **service_plan_dict(plan), "user_id": plan.user_id,
+            "username": account.username if account else "unknown",
+            "email": account.email if account else "unknown",
+            "rate_percent": float(rate.rate_percent) if rate else None,
+            "rate_note": rate.note if rate else "",
+            "already_paid": bool(paid)
+        })
+    return result
+
+@app.post("/api/admin/services/{plan_id}/daily-rate")
+def admin_set_daily_rate(plan_id: int, payload: DailyYieldRateInput,
+                          request: Request, db: Session = Depends(get_db)):
+    admin = require_admin(request, db)
+    today = datetime.now(PAYOUT_TIMEZONE).date()
+    if payload.payout_date <= today:
+        raise HTTPException(status_code=400, detail="Choose a future payout date. Rates must be saved before the midnight processing time.")
+    plan = db.query(ServicePlan).filter(
+        ServicePlan.id == plan_id, ServicePlan.status == "active"
+    ).with_for_update().first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Active service plan not found.")
+    payout_at = datetime.combine(payload.payout_date, time.min, tzinfo=PAYOUT_TIMEZONE)
+    if plan.starts_at >= payout_at or plan.expires_at <= payout_at:
+        raise HTTPException(status_code=400, detail="The selected payout date is outside this plan's active term.")
+    existing = db.query(DailyYieldRate).filter(
+        DailyYieldRate.plan_id == plan.id, func.date(DailyYieldRate.payout_date) == payload.payout_date
+    ).with_for_update().first()
+    if existing:
+        existing.rate_percent = Decimal(str(payload.rate_percent)).quantize(Decimal("0.0001"))
+        existing.admin_user_id = admin.id
+        existing.note = payload.note.strip() or None
+        existing.updated_at = datetime.now(timezone.utc)
+    else:
+        db.add(DailyYieldRate(
+            plan_id=plan.id, user_id=plan.user_id, payout_date=payout_at,
+            rate_percent=Decimal(str(payload.rate_percent)).quantize(Decimal("0.0001")),
+            admin_user_id=admin.id, note=payload.note.strip() or None
+        ))
+    db.commit()
+    return {"success": True, "plan_id": plan.id, "payout_date": payload.payout_date.isoformat(),
+            "rate_percent": payload.rate_percent}
 
 @app.get("/api/admin/services")
 def admin_list_services(request: Request, db: Session = Depends(get_db)):
