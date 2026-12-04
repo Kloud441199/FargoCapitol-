@@ -1023,7 +1023,8 @@ async def start_service_maturity_worker():
             id="daily_yield_distribution",
             replace_existing=True,
             max_instances=1,
-            coalesce=True
+            coalesce=True,
+            misfire_grace_time=3600
         )
         payout_scheduler.start()
 
@@ -1185,7 +1186,7 @@ def admin_daily_rate_list(payout_date: date, request: Request, db: Session = Dep
     require_admin(request, db)
     rows = db.query(ServicePlan).filter(
         ServicePlan.status == "active",
-        ServicePlan.starts_at < datetime.combine(payout_date, time.min, tzinfo=PAYOUT_TIMEZONE),
+        ServicePlan.starts_at <= datetime.combine(payout_date, time.min, tzinfo=PAYOUT_TIMEZONE),
         ServicePlan.expires_at > datetime.combine(payout_date, time.min, tzinfo=PAYOUT_TIMEZONE)
     ).order_by(ServicePlan.created_at.desc()).limit(500).all()
     result = []
