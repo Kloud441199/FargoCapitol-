@@ -10,6 +10,36 @@
 (function(){try{var t=localStorage.getItem("fcl_theme")||localStorage.getItem("wsc_theme")||"dark";document.documentElement.setAttribute("data-theme",t);}catch(e){document.documentElement.setAttribute("data-theme","dark");}})();
 </script>
 <link rel="stylesheet" href="/css/styles.css">
+
+<!-- FARGO_ERUDA_DEBUG: loaded only with ?debug=1 -->
+<script>
+(function () {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    if (params.get("debug") !== "1" && params.get("eruda") !== "1") return;
+    var script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/eruda";
+    script.onload = function () {
+      if (!window.eruda) return;
+      window.eruda.init({ tool: ["console", "elements", "network", "resources", "info"] });
+      console.info("[Fargo Capitol] Eruda mobile debugger is ready.");
+      window.addEventListener("error", function (event) {
+        console.error("[Window error]", event.message, event.filename, event.lineno + ":" + event.colno, event.error || "");
+      });
+      window.addEventListener("unhandledrejection", function (event) {
+        console.error("[Unhandled promise rejection]", event.reason);
+      });
+    };
+    script.onerror = function () {
+      console.error("[Fargo Capitol] Eruda failed to load from CDN. Check your internet connection or CDN access.");
+    };
+    document.head.appendChild(script);
+  } catch (error) {
+    console.error("[Fargo Capitol] Debug loader error:", error);
+  }
+})();
+</script>
+
 <style>
 :root{--dash-sidebar:250px;--dash-rail:290px;--dash-surface:var(--panel);--dash-border:var(--line);--dash-muted:var(--text-dim)}
 html,body{min-height:100%;background:var(--bg);color:var(--text)}
