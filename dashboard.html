@@ -628,20 +628,109 @@ host.innerHTML='<div class="sc-head"><div><h3>Accrued Daily Yields</h3><div clas
 var walletDefs=[
 ["metamask","MetaMask","EVM","🦊","#f6851b","Popular"],["trustwallet","Trust Wallet","Multi-chain","🛡","#3375bb","Popular"],["coinbase","Coinbase Wallet","EVM","🔵","#1652f0","Popular"],["phantom","Phantom","Solana + EVM","👻","#8b5cf6","Solana"],["rainbow","Rainbow","EVM","🌈","#ec4899","Popular"],["ledger","Ledger Live","Hardware","◈","#27364a","Hardware"],["trezor","Trezor Suite","Hardware","⬡","#16a36a","Hardware"],["exodus","Exodus","Multi-chain","✦","#7c3aed","Popular"],["okx","OKX Wallet","Multi-chain","✳","#111827","Popular"],["binance","Binance Web3 Wallet","Multi-chain","◈","#eab308","Popular"],["rabby","Rabby Wallet","EVM","🐰","#6366f1","EVM"],["safepal","SafePal","EVM","▣","#10b981","EVM"],["atomic","Atomic Wallet","Multi-chain","A","#0ea5e9","Multi-chain"],["myetherwallet","MyEtherWallet","EVM","M","#14b8a6","EVM"],["electrum","Electrum","Bitcoin","₿","#2563eb","Bitcoin"],["bitget","Bitget Wallet","Multi-chain","B","#06b6d4","Popular"],["solflare","Solflare","Solana","☀","#eab308","Solana"],["mexc","MEXC Wallet","Multi-chain","M","#0d9488","Multi-chain"],["zerion","Zerion Wallet","EVM","Z","#2563eb","EVM"],["glow","Glow Wallet","Solana","✺","#a855f7","Solana"],["bybit","Bybit Wallet","Multi-chain","B","#f59e0b","Popular"],["imtoken","imToken","Multi-chain","i","#2563eb","Multi-chain"],["tokenpocket","TokenPocket","Multi-chain","T","#0ea5e9","Multi-chain"],["uniswap","Uniswap Wallet","EVM","🦄","#e879a5","EVM"],["zerokey","Zerion","EVM","Z","#6366f1","EVM"],["argent","Argent","EVM","A","#7c3aed","EVM"],["onekey","OneKey","Multi-chain","1","#2563eb","Multi-chain"],["walletconnect","WalletConnect","Multi-chain","⌁","#3b82f6","Multi-chain"]
 ];
-function renderWallets(){
-var linked=state.wallets||[];
-var rows=linked.map(function(w){return '<tr><td>'+esc(w.wallet_name||w.wallet_id||"Wallet")+'</td><td>'+esc(w.chain||"—")+'</td><td class="mono">'+esc(w.address||"—")+'</td><td>'+esc((w.status||"pending_review").replace(/_/g," "))+'</td><td><button class="btn" data-remove-wallet="'+esc(w.id)+'">Remove</button></td></tr>';});
-$("#page-wallet").innerHTML=pageHeading("Link wallet","Connect a wallet securely using QR code or your wallet app")+
-'<div class="wallet-stats"><div class="wallet-stat stat-blue"><span>SUPPORTED WALLETS</span><strong>'+walletDefs.length+'</strong></div><div class="wallet-stat stat-green"><span>LINKED WALLETS</span><strong>'+linked.length+'</strong></div><div class="wallet-stat stat-purple"><span>CONNECTION</span><strong>Secure</strong></div><div class="wallet-stat stat-orange"><span>NETWORKS</span><strong>Multi-chain</strong></div></div>'+
-'<div class="section-card wallet-linked"><div class="sc-head"><h3>Your linked wallets</h3><span class="muted">'+linked.length+' saved</span></div>'+table(["Wallet app","Network","Public address","Review status","Action"],rows,"No wallets connected yet.")+'</div>'+
-'<div class="wallet-directory-head"><div><h3>Available wallets</h3><p class="muted">Choose a wallet to open Reown's secure connection window.</p></div><input id="wallet-search" type="search" placeholder="Search wallets…" autocomplete="off"></div>'+
-'<div class="wallet-filters"><button class="wallet-filter active" data-wallet-filter="All">All <b>'+walletDefs.length+'</b></button><button class="wallet-filter" data-wallet-filter="Popular">Popular</button><button class="wallet-filter" data-wallet-filter="EVM">EVM</button><button class="wallet-filter" data-wallet-filter="Solana">Solana</button><button class="wallet-filter" data-wallet-filter="Bitcoin">Bitcoin</button><button class="wallet-filter" data-wallet-filter="Hardware">Hardware</button></div>'+
-'<div class="wallet-grid wallet-directory">'+walletDefs.map(function(w,i){return '<article class="wallet-card wallet-color-'+(i%8)+'" data-wallet-card data-wallet-name="'+esc(w[1].toLowerCase())+'" data-wallet-category="'+esc(w[5])+'"><div class="wallet-card-top"><span class="wallet-logo" style="--wallet-accent:'+w[4]+'">'+w[3]+'</span><span class="wallet-card-copy"><strong>'+esc(w[1])+'</strong><small>'+esc(w[2])+'</small></span><span class="wallet-status-dot" title="Available through compatible connection"></span></div><button class="btn wallet-connect-btn" data-wallet="'+esc(w[0])+'">↗ Connect wallet</button></article>';}).join("")+'</div>'+
-'<div class="wallet-security-note"><span class="wallet-security-icon">盾</span><div><strong>Secure wallet connection</strong><p>Fargo Capitol only requests public wallet details needed for connection. Never share your recovery phrase, private key, wallet password or PIN. Connecting does not authorize a transfer.</p></div></div>';
-var search=$("#wallet-search"),filter="All";
-function applyWalletFilters(){var q=(search&&search.value||"").toLowerCase();$$("[data-wallet-card]").forEach(function(card){var matchName=card.dataset.walletName.indexOf(q)>=0;var category=card.dataset.walletCategory;var matchCategory=filter==="All"||category===filter||(filter==="EVM"&&category==="Popular");card.hidden=!(matchName&&matchCategory);});}
-if(search)search.addEventListener("input",applyWalletFilters);
-$$("[data-wallet-filter]").forEach(function(btn){btn.addEventListener("click",function(){filter=btn.dataset.walletFilter;$$("[data-wallet-filter]").forEach(function(b){b.classList.toggle("active",b===btn);});applyWalletFilters();});});
+function renderWallets() {
+    var linked = state.wallets || [];
+    var rows = linked.map(function (w) {
+        return '<tr>' +
+            '<td>' + esc(w.wallet_name || w.wallet_id || "Wallet") + '</td>' +
+            '<td>' + esc(w.chain || "—") + '</td>' +
+            '<td class="mono">' + esc(w.address || "—") + '</td>' +
+            '<td>' + esc((w.status || "pending_review").replace(/_/g, " ")) + '</td>' +
+            '<td><button class="btn" data-remove-wallet="' + esc(w.id) + '">Remove</button></td>' +
+            '</tr>';
+    });
+
+    var html = pageHeading(
+        "Link wallet",
+        "Connect a wallet securely using QR code or your wallet app"
+    );
+
+    html += '<div class="wallet-stats">' +
+        '<div class="wallet-stat stat-blue"><span>SUPPORTED WALLETS</span><strong>' + walletDefs.length + '</strong></div>' +
+        '<div class="wallet-stat stat-green"><span>LINKED WALLETS</span><strong>' + linked.length + '</strong></div>' +
+        '<div class="wallet-stat stat-purple"><span>CONNECTION</span><strong>Secure</strong></div>' +
+        '<div class="wallet-stat stat-orange"><span>NETWORKS</span><strong>Multi-chain</strong></div>' +
+        '</div>';
+
+    html += '<div class="section-card wallet-linked">' +
+        '<div class="sc-head"><h3>Your linked wallets</h3><span class="muted">' + linked.length + ' saved</span></div>' +
+        table(
+            ["Wallet app", "Network", "Public address", "Review status", "Action"],
+            rows,
+            "No wallets connected yet."
+        ) +
+        '</div>';
+
+    html += '<div class="wallet-directory-head">' +
+        '<div><h3>Available wallets</h3><p class="muted">Choose a wallet to open Reown\'s secure connection window.</p></div>' +
+        '<input id="wallet-search" type="search" placeholder="Search wallets..." autocomplete="off">' +
+        '</div>';
+
+    html += '<div class="wallet-filters">' +
+        '<button class="wallet-filter active" data-wallet-filter="All">All <b>' + walletDefs.length + '</b></button>' +
+        '<button class="wallet-filter" data-wallet-filter="Popular">Popular</button>' +
+        '<button class="wallet-filter" data-wallet-filter="EVM">EVM</button>' +
+        '<button class="wallet-filter" data-wallet-filter="Solana">Solana</button>' +
+        '<button class="wallet-filter" data-wallet-filter="Bitcoin">Bitcoin</button>' +
+        '<button class="wallet-filter" data-wallet-filter="Hardware">Hardware</button>' +
+        '</div>';
+
+    html += '<div class="wallet-grid wallet-directory">' +
+        walletDefs.map(function (w, i) {
+            return '<article class="wallet-card wallet-color-' + (i % 8) +
+                '" data-wallet-card data-wallet-name="' + esc(w[1].toLowerCase()) +
+                '" data-wallet-category="' + esc(w[5]) + '">' +
+                '<div class="wallet-card-top">' +
+                '<span class="wallet-logo" style="--wallet-accent:' + w[4] + '">' + w[3] + '</span>' +
+                '<span class="wallet-card-copy"><strong>' + esc(w[1]) + '</strong><small>' + esc(w[2]) + '</small></span>' +
+                '<span class="wallet-status-dot" title="Available through compatible connection"></span>' +
+                '</div>' +
+                '<button class="btn wallet-connect-btn" data-wallet="' + esc(w[0]) + '">Connect wallet</button>' +
+                '</article>';
+        }).join("") +
+        '</div>';
+
+    html += '<div class="wallet-security-note">' +
+        '<span class="wallet-security-icon">盾</span>' +
+        '<div><strong>Secure wallet connection</strong>' +
+        '<p>Fargo Capitol only requests public wallet details needed for connection. Never share your recovery phrase, private key, wallet password or PIN. Connecting does not authorize a transfer.</p></div>' +
+        '</div>';
+
+    $("#page-wallet").innerHTML = html;
+
+    var search = $("#wallet-search");
+    var filter = "All";
+
+    function applyWalletFilters() {
+        var q = (search && search.value || "").toLowerCase();
+
+        $$("[data-wallet-card]").forEach(function (card) {
+            var matchName = card.dataset.walletName.indexOf(q) >= 0;
+            var category = card.dataset.walletCategory;
+            var matchCategory =
+                filter === "All" ||
+                category === filter ||
+                (filter === "EVM" && category === "Popular");
+
+            card.hidden = !(matchName && matchCategory);
+        });
+    }
+
+    if (search) {
+        search.addEventListener("input", applyWalletFilters);
+    }
+
+    $$("[data-wallet-filter]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            filter = btn.dataset.walletFilter;
+
+            $$("[data-wallet-filter]").forEach(function (b) {
+                b.classList.toggle("active", b === btn);
+            });
+
+            applyWalletFilters();
+        });
+    });
 }
 function renderCopy(){var arr=state.traders||[];$("#page-copy").innerHTML=pageHeading("Copy trading","Browse trader profiles and choose whether to follow their strategy")+'<div class="tabs"><button class="tab active" data-copy-tab="discover">Discover traders</button><button class="tab" data-copy-tab="mine">My copies</button></div><div id="copy-list"></div>';showCopyList("discover");}
 function showCopyList(tab){$$("[data-copy-tab]").forEach(function(b){b.classList.toggle("active",b.dataset.copyTab===tab);});var arr=tab==="mine"?state.copies:state.traders;$("#copy-list").innerHTML=arr&&arr.length?'<div class="tc-grid">'+arr.map(function(t){var id=t.trader_id||t.id;return '<div class="tc-card"><h3>'+esc(t.display_name||t.trader_name||"Trader")+'</h3><p>'+esc(t.bio||t.description||"Trader profile")+'</p><div class="kpi-strip" style="grid-template-columns:1fr 1fr"><div><div class="kpi-label">ROI</div><div class="kpi-value">'+(t.roi!=null?esc(t.roi)+"%":"—")+'</div></div><div><div class="kpi-label">Win rate</div><div class="kpi-value">'+(t.win_rate!=null?esc(t.win_rate)+"%":"—")+'</div></div></div><div class="wallet-meta">Minimum: '+(t.minimum_investment!=null?money(t.minimum_investment):"—")+'</div>'+(tab==="mine"?'<button class="btn" data-stop-copy="'+esc(id)+'">Stop copying</button>':'<button class="btn btn-solid" data-copy-trader="'+esc(id)+'">Copy this trader</button>')+'</div>';}).join("")+'</div>':'<div class="empty-state">'+(tab==="mine"?"You are not copying any traders yet.":"No trader profiles are currently available.")+'</div>';}
