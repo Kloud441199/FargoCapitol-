@@ -1,7 +1,8 @@
 import { createAppKit } from "https://esm.sh/@reown/appkit@2";
 import { EthersAdapter } from "https://esm.sh/@reown/appkit-adapter-ethers@2";
 import { SolanaAdapter } from "https://esm.sh/@reown/appkit-adapter-solana@2";
-import { mainnet, bsc, polygon, arbitrum, base, solana } from "https://esm.sh/@reown/appkit@2/networks";
+import { BitcoinAdapter } from "https://esm.sh/@reown/appkit-adapter-bitcoin@2";
+import { mainnet, bsc, polygon, arbitrum, base, solana, bitcoin } from "https://esm.sh/@reown/appkit@2/networks";
 
 const PROJECT_ID = "6f77fe2fb27f8a46a493975e86a6609e";
 let appKit;
@@ -16,6 +17,7 @@ function emitConnected(account) {
   const chainId = Number(account.chainId || 1);
   let chain = "Ethereum (ERC20)";
   if (caip.startsWith("solana:") || address.length > 40 && !address.startsWith("0x")) chain = "Solana";
+  else if (caip.startsWith("bip122:")) chain = "Bitcoin";
   else if (chainId === 56) chain = "BNB Smart Chain (BEP20)";
   else if (chainId === 137) chain = "Polygon";
   else if (chainId === 42161) chain = "Arbitrum";
@@ -33,8 +35,8 @@ try {
     icons: [window.location.origin + "/wsc-logo.png"]
   };
   appKit = createAppKit({
-    adapters: [new EthersAdapter(), new SolanaAdapter()],
-    networks: [mainnet, bsc, polygon, arbitrum, base, solana],
+    adapters: [new EthersAdapter(), new SolanaAdapter(), new BitcoinAdapter({ projectId: PROJECT_ID })],
+    networks: [mainnet, bsc, polygon, arbitrum, base, solana, bitcoin],
     projectId: PROJECT_ID,
     metadata,
     features: { analytics: false, email: false, socials: [] },
