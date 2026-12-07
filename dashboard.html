@@ -652,10 +652,10 @@ function renderReownWalletPage() {
             '</div></div>';
     }).join("");
 
-    root.innerHTML = pageHeading("Wallet Connections", "Connect and manage your wallets securely through Reown") +
+    root.innerHTML = pageHeading("Wallet Connections", "Connect and manage your EVM wallets securely") +
         '<div class="section-card"><div class="sc-head"><h3>Connect your wallet</h3><span class="' + statusColor + '" id="wallet-connection-status">' + esc(statusText) + '</span></div>' +
         '<p class="muted">Choose your wallet in Reown\'s secure connection window. Fargo Capitol only requests public wallet details.</p>' +
-        '<button type="button" class="btn btn-solid" data-reown-connect>' + (state.walletConnectionStatus === "connecting" ? "Waiting for wallet…" : "Connect Wallet via Reown") + '</button></div>' +
+        '<button type="button" class="btn btn-solid" data-reown-connect>' + (state.walletConnectionStatus === "connecting" ? "Waiting for wallet…" : "Connect Wallet") + '</button></div>' +
         '<div class="section-card"><div class="sc-head"><h3>Wallet connection history</h3><span class="muted">' + linked.length + ' saved</span></div>' +
         (rows || '<div class="empty-state">No wallet connections recorded yet.</div>') + '</div>';
 }
@@ -666,7 +666,7 @@ function openReownWalletModal() {
         window.FargoWalletKit.open();
         return;
     }
-    toast("Reown is still loading. Please try again shortly.");
+    toast("Wallet connection is still loading. Please try again shortly.");
 }
 
 document.addEventListener("click", function (event) {
@@ -971,16 +971,12 @@ function renderSafely(label,fn){try{var result=fn();if(result&&typeof result.cat
 /* Render the overview immediately so a slow or unavailable secondary API cannot leave the page on its loading screen. */
 renderSafely("initial overview",loadOverview);
 try{
-var results=await Promise.allSettled([req("/auth/me"),req("/portfolio"),req("/wallets"),req("/portfolio/copy-traders"),req("/portfolio/my-copies"),req("/kyc"),req("/plans"),req("/transactions"),req("/loans")]);
+var results=await Promise.allSettled([req("/auth/me"),req("/portfolio"),req("/wallets"),req("/transactions"),req("/loans")]);
 if(results[0].status==="fulfilled"){state.user=Object.assign({},state.user,results[0].value);if(Api.setUser)Api.setUser(state.user);}
 if(results[1].status==="fulfilled")state.portfolio=results[1].value;
 if(results[2].status==="fulfilled")state.wallets=Array.isArray(results[2].value)?results[2].value:[];
-if(results[3].status==="fulfilled")state.traders=Array.isArray(results[3].value)?results[3].value:[];
-if(results[4].status==="fulfilled")state.copies=Array.isArray(results[4].value)?results[4].value:[];
-if(results[5].status==="fulfilled")state.kyc=results[5].value;
-if(results[6].status==="fulfilled"){var p=results[6].value;state.plans=Array.isArray(p)?p:(p&&p.plans)||[];}
-if(results[7].status==="fulfilled")state.transactions=Array.isArray(results[7].value)?results[7].value:[];
-if(results[8].status==="fulfilled")state.loans=Array.isArray(results[8].value)?results[8].value:[];
+if(results[3].status==="fulfilled")state.transactions=Array.isArray(results[3].value)?results[3].value:[];
+if(results[4].status==="fulfilled")state.loans=Array.isArray(results[4].value)?results[4].value:[];
 }catch(e){console.error("Dashboard data load:",e);}
 renderSafely("user profile",syncUser);
 renderSafely("balances",syncBalances);
@@ -1104,6 +1100,6 @@ async function submitLoanApplication(e) {
 window.submitLoanApplication = submitLoanApplication;
 })();
 </script>
-<script type="module" src="/js/wallet-appkit.js?v=ed97c2ad"></script>
+<script type="module" src="/js/wallet-appkit.js?v=c395aac2"></script>
 </body>
 </html>
