@@ -929,7 +929,7 @@ def list_wallet_links(user: dict = Depends(get_current_user), db: Session = Depe
         "wallet_name": getattr(row, "wallet_name", None) or row.wallet_id,
         "chain": row.chain,
         "address": row.address,
-        "status": "connected",
+        "status": row.status or "disconnected",
         "created_at": row.created_at.isoformat() if row.created_at else None,
     } for row in rows]
 
@@ -967,6 +967,24 @@ def create_wallet_link(payload: WalletLinkInput, user: dict = Depends(get_curren
     return {"id": row.id, "wallet_id": row.wallet_id, "wallet_name": row.wallet_id,
             "chain": row.chain, "address": row.address, "status": "connected",
             "created_at": row.created_at.isoformat() if row.created_at else None}
+
+
+@app.post("/api/wallets/disconnect")
+def disconnect_wallet_link(payload: WalletLinkInput, user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    address = payload.address.strip()
+    chain = payload.chain.strip()
+    if not address or not chain:
+        raise HTTPException(status_code=400, detail="Wallet address and network are required")
+    row = db.query(WalletLink).filter(
+        WalletLink.user_id == user["id"],
+        WalletLink.chain == chain,
+        func.lower(WalletLink.address) == address.lower()
+    ).first()
+    if not row:
+        return {"success": True, "updated": False}
+    row.status = "disconnected"
+    db.commit()
+    return {"success": True, "updated": True, "id": row.id, "status": row.status}
 
 
 @app.delete("/api/wallets/{wallet_id}")
