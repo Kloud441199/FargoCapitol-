@@ -647,8 +647,8 @@ function renderReownWalletPage() {
                 '<div><strong>' + esc(wallet.wallet_name || wallet.wallet_id || "Connected wallet") + '</strong>' +
                 '<p class="muted">' + esc(wallet.chain || "Network unavailable") + '</p>' +
                 '<p class="mono" style="overflow-wrap:anywhere;">' + esc(wallet.address || "Address unavailable") + '</p>' +
-                '<p class="muted" style="font-size:10px;">Connected: ' + esc(date) + '</p></div>' +
-                '<span class="positive">Connected</span>' +
+                '<p class="muted" style="font-size:10px;">First connected: ' + esc(date) + '</p></div>' +
+                '<span class="' + (wallet.status === "connected" ? "positive" : "muted") + '">' + esc(wallet.status || "disconnected") + '</span>' +
             '</div></div>';
     }).join("");
 
@@ -756,9 +756,29 @@ window.addEventListener("fargo:wallet-connected", async function (event) {
         console.error("[Fargo Wallet] Could not save wallet connection:", error);
     }
 });
-window.addEventListener("fargo:wallet-disconnected", function () {
+window.addEventListener("fargo:wallet-disconnected", async function (event) {
+    var account = event.detail || {};
     state.walletConnectionStatus = "idle";
     renderReownWalletPage();
+    try {
+        if (account.address && account.chain) {
+            await req("/wallets/disconnect", {
+                method: "POST",
+                body: JSON.stringify({
+                    wallet_id: String(account.walletId || "walletconnect"),
+                    wallet_name: String(account.walletName || "Connected wallet"),
+                    chain: String(account.chain),
+                    address: String(account.address)
+                })
+            });
+        }
+        state.wallets = await req("/wallets");
+        renderReownWalletPage();
+        toast("Wallet disconnected. Connection history updated.");
+    } catch (error) {
+        console.error("[Fargo Wallet] Could not update disconnected wallet history:", error);
+        toast(error.message || "Wallet disconnected, but history could not be updated.");
+    }
 });
 
 var openWalletButton=$("#fund-open-wallet");if(openWalletButton)openWalletButton.addEventListener("click",function(){var payment=buildDepositPaymentUri();if(!payment.uri){updateDepositWalletHandoff();return;}window.location.href=payment.uri;});
