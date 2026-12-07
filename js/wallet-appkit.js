@@ -106,7 +106,18 @@ try {
     open: () => {
       modalOpen = true;
       window.dispatchEvent(new CustomEvent("fargo:wallet-state", { detail: { status: "connecting" } }));
-      return appKit.open();
+      try {
+        return Promise.resolve(appKit.open()).catch((error) => {
+          modalOpen = false;
+          window.dispatchEvent(new CustomEvent("fargo:wallet-state", { detail: { status: "idle" } }));
+          console.error("[Fargo Wallet] Reown could not open:", error);
+          throw error;
+        });
+      } catch (error) {
+        modalOpen = false;
+        window.dispatchEvent(new CustomEvent("fargo:wallet-state", { detail: { status: "idle" } }));
+        throw error;
+      }
     },
     getAccount: () => {
       syncAccount();
