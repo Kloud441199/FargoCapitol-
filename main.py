@@ -926,10 +926,10 @@ def list_wallet_links(user: dict = Depends(get_current_user), db: Session = Depe
     return [{
         "id": row.id,
         "wallet_id": row.wallet_id,
-        "wallet_name": row.wallet_id,
+        "wallet_name": getattr(row, "wallet_name", None) or row.wallet_id,
         "chain": row.chain,
         "address": row.address,
-        "status": row.status,
+        "status": "connected",
         "created_at": row.created_at.isoformat() if row.created_at else None,
     } for row in rows]
 
@@ -949,13 +949,23 @@ def create_wallet_link(payload: WalletLinkInput, user: dict = Depends(get_curren
     words = address.split()
     if len(words) in (12, 15, 18, 21, 24):
         raise HTTPException(status_code=400, detail="Recovery phrases and private keys must never be submitted")
-    row = WalletLink(user_id=user["id"], wallet_id=wallet_id, chain=chain,
-                     address=address, status="pending_review")
-    db.add(row)
+
+    row = db.query(WalletLink).filter(
+        WalletLink.user_id == user["id"],
+        WalletLink.chain == chain,
+        func.lower(WalletLink.address) == address.lower()
+    ).first()
+    if row:
+        row.wallet_id = wallet_id
+        row.status = "connected"
+    else:
+        row = WalletLink(user_id=user["id"], wallet_id=wallet_id, chain=chain,
+                         address=address, status="connected")
+        db.add(row)
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "wallet_id": row.wallet_id, "chain": row.chain,
-            "address": row.address, "status": row.status,
+    return {"id": row.id, "wallet_id": row.wallet_id, "wallet_name": row.wallet_id,
+            "chain": row.chain, "address": row.address, "status": "connected",
             "created_at": row.created_at.isoformat() if row.created_at else None}
 
 
