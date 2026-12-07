@@ -37,10 +37,11 @@ function emitAccount(account) {
   const details = accountDetails(account);
   if (!details) {
     if (lastAccountKey) {
+      const disconnectedAccount = lastAccount;
       lastAccountKey = "";
       lastAccount = null;
-      window.dispatchEvent(new CustomEvent("fargo:wallet-disconnected"));
-      window.dispatchEvent(new CustomEvent("fargo:wallet-state", { detail: { status: "disconnected" } }));
+      window.dispatchEvent(new CustomEvent("fargo:wallet-disconnected", { detail: disconnectedAccount }));
+      window.dispatchEvent(new CustomEvent("fargo:wallet-state", { detail: { status: "disconnected", account: disconnectedAccount } }));
     }
     return;
   }
