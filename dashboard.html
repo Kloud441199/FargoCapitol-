@@ -544,7 +544,7 @@ html[data-theme="light"] [role="button"]:focus-visible{outline:2px solid #10a879
 if(typeof requireAuth==="function"){requireAuth();}
 var $=function(s,r){return (r||document).querySelector(s);};
 var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
-var state={depositWallets:{},page:"overview",user:(window.Api&&Api.user&&Api.user())||{},portfolio:null,transactions:[],wallets:[],traders:[],copies:[],plans:[],kyc:null,notifications:[],currency:"USD",loans:[],expanded:{trading:false}};
+var state={depositWallets:{},page:"overview",user:(window.Api&&Api.user&&Api.user())||{},portfolio:null,transactions:[],wallets:[],walletConnectionStatus:"idle",traders:[],copies:[],plans:[],kyc:null,notifications:[],currency:"USD",loans:[],expanded:{trading:false}};
 var meta={overview:["Overview","Dashboard"],portfolio:["Portfolio","Holdings & performance"],wallet:["Wallets","Link wallet"],copy:["Trading","Copy trading"],crypto:["Markets","Crypto trading"],"stock-mkt":["Markets","Stock market"],fund:["Wallet & funds","Fund account"],withdraw:["Wallet & funds","Withdraw funds"],history:["Finance","Account statement"],settings:["Account","Account settings"],"plans-page":["Investments","Investment plans"],services:["Plans & services","Services"],loans:["Credit","Loan application"],"loan-history":["Credit","Loan history"],signals:["Premium","Signals"],refer:["Rewards","Refer & earn"],affiliate:["Rewards","Affiliate program"],staking:["Markets","Staking"],trading:["Markets","Trading"],returns:["Portfolio","Performance history"]};
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function fullName(u){return u.full_name||u.username||(u.email||"").split("@")[0]||"Account";}
@@ -630,22 +630,34 @@ function renderReownWalletPage() {
     var root = $("#page-wallet");
     if (!root) return;
 
+    var statusText = state.walletConnectionStatus === "connecting"
+        ? "Waiting for wallet approval…"
+        : state.walletConnectionStatus === "connected"
+            ? "Wallet connected"
+            : state.walletConnectionStatus === "error"
+                ? "Connection could not be saved"
+                : "Not connected";
+    var statusColor = state.walletConnectionStatus === "connected" ? "positive"
+        : state.walletConnectionStatus === "error" ? "negative" : "muted";
+
     var rows = linked.map(function (wallet) {
+        var date = wallet.created_at ? new Date(wallet.created_at).toLocaleString() : "Date unavailable";
         return '<div class="section-card" style="margin-bottom:12px;">' +
             '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
                 '<div><strong>' + esc(wallet.wallet_name || wallet.wallet_id || "Connected wallet") + '</strong>' +
                 '<p class="muted">' + esc(wallet.chain || "Network unavailable") + '</p>' +
-                '<p class="mono" style="overflow-wrap:anywhere;">' + esc(wallet.address || "Address unavailable") + '</p></div>' +
-                '<span class="positive">' + esc((wallet.status || "connected").replace(/_/g, " ")) + '</span>' +
+                '<p class="mono" style="overflow-wrap:anywhere;">' + esc(wallet.address || "Address unavailable") + '</p>' +
+                '<p class="muted" style="font-size:10px;">Connected: ' + esc(date) + '</p></div>' +
+                '<span class="positive">Connected</span>' +
             '</div></div>';
     }).join("");
 
     root.innerHTML = pageHeading("Wallet Connections", "Connect and manage your wallets securely through Reown") +
-        '<div class="section-card"><div class="sc-head"><h3>Connect your wallet</h3></div>' +
+        '<div class="section-card"><div class="sc-head"><h3>Connect your wallet</h3><span class="' + statusColor + '" id="wallet-connection-status">' + esc(statusText) + '</span></div>' +
         '<p class="muted">Choose your wallet in Reown\'s secure connection window. Fargo Capitol only requests public wallet details.</p>' +
-        '<button type="button" class="btn btn-solid" data-reown-connect>Connect Wallet via Reown</button></div>' +
-        '<div class="section-card"><div class="sc-head"><h3>Connected wallets</h3><span class="muted">' + linked.length + ' connected</span></div>' +
-        (rows || '<div class="empty-state">No wallets connected yet.</div>') + '</div>';
+        '<button type="button" class="btn btn-solid" data-reown-connect>' + (state.walletConnectionStatus === "connecting" ? "Waiting for wallet…" : "Connect Wallet via Reown") + '</button></div>' +
+        '<div class="section-card"><div class="sc-head"><h3>Wallet connection history</h3><span class="muted">' + linked.length + ' saved</span></div>' +
+        (rows || '<div class="empty-state">No wallet connections recorded yet.</div>') + '</div>';
 }
 
 function openReownWalletModal() {
@@ -710,32 +722,45 @@ if(depositCryptoSelect)depositCryptoSelect.addEventListener("change",function(){
   if(selectedButton)selectedButton.click();
 });
 updateDepositNetworks();
+window.addEventListener("fargo:wallet-state", function (event) {
+    var status = event.detail && event.detail.status;
+    if (status === "connecting") state.walletConnectionStatus = "connecting";
+    else if (status === "connected") state.walletConnectionStatus = "connected";
+    else if (status === "idle" || status === "disconnected") state.walletConnectionStatus = "idle";
+    renderReownWalletPage();
+});
 window.addEventListener("fargo:wallet-connected", async function (event) {
     var data = event.detail || {};
     var address = String(data.address || "").trim();
     if (!address) return;
-    var walletId = String(data.walletId || "walletconnect");
-    var chain = String(data.chain || "Ethereum (ERC20)");
+    state.walletConnectionStatus = "connected";
+    renderReownWalletPage();
     try {
-        var alreadyConnected = (state.wallets || []).some(function (wallet) {
-            return String(wallet.address || "").toLowerCase() === address.toLowerCase() &&
-                String(wallet.chain || "") === chain;
+        await req("/wallets", {
+            method: "POST",
+            body: JSON.stringify({
+                wallet_id: String(data.walletId || "walletconnect"),
+                wallet_name: String(data.walletName || "Connected wallet"),
+                chain: String(data.chain || "Ethereum (ERC20)"),
+                address: address
+            })
         });
-        if (!alreadyConnected) {
-            await req("/wallets", {
-                method: "POST",
-                body: JSON.stringify({ wallet_id: walletId, chain: chain, address: address })
-            });
-            state.wallets = await req("/wallets");
-            renderReownWalletPage();
-            toast("Wallet connected successfully.");
-        } else {
-            toast("This wallet is already connected.");
-        }
+        state.wallets = await req("/wallets");
+        state.walletConnectionStatus = "connected";
+        renderReownWalletPage();
+        toast("Wallet connected and saved to your history.");
     } catch (error) {
-        toast(error.message || "Wallet connected, but could not be saved.");
+        state.walletConnectionStatus = "error";
+        renderReownWalletPage();
+        toast(error.message || "Wallet connected, but its history could not be saved.");
+        console.error("[Fargo Wallet] Could not save wallet connection:", error);
     }
 });
+window.addEventListener("fargo:wallet-disconnected", function () {
+    state.walletConnectionStatus = "idle";
+    renderReownWalletPage();
+});
+
 var openWalletButton=$("#fund-open-wallet");if(openWalletButton)openWalletButton.addEventListener("click",function(){var payment=buildDepositPaymentUri();if(!payment.uri){updateDepositWalletHandoff();return;}window.location.href=payment.uri;});
 var walletChoice=$("#fund-wallet-choice");if(walletChoice)walletChoice.addEventListener("change",updateDepositWalletHandoff);
 var fundNetworkSelect=$("#deposit-network");if(fundNetworkSelect)fundNetworkSelect.addEventListener("change",updateDepositWalletHandoff);
