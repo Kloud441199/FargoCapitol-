@@ -1977,3 +1977,4 @@ def health_check():
 # 3. Mount the CSS and JS folders
 app.mount("/css", StaticFiles(directory="css"), name="css")
 app.mount("/js", StaticFiles(directory="js"), name="js")
+app.mount("/assets", StaticFiles(directory="assets"), name="assets")
