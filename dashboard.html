@@ -813,6 +813,114 @@ $("#page-loan-history").innerHTML=pageHeading("Loan history","Track the applicat
 }
 function renderSettings(){$("#page-settings").innerHTML=pageHeading("Account settings","Your account details")+'<div class="form-card"><div class="field"><label>Full name</label><input readonly value="'+esc(fullName(state.user))+'"></div><div class="field"><label>Email</label><input readonly value="'+esc(state.user.email||"")+'"></div><div class="field"><label>Username</label><input readonly value="'+esc(state.user.username||"—")+'"></div><div class="field"><label>Account role</label><input readonly value="'+esc(state.user.role||"user")+'"></div><p class="muted">For security, profile changes are managed through the account support process.</p></div>';}
 function placeholder(id,title){$("#page-"+id).innerHTML=pageHeading(title,"")+'<div class="coming-page"><h2>'+esc(title)+' is not available yet</h2><p>This section is reserved for a future Fargo Capitol feature. No demo data or unsupported actions are shown.</p></div>';}
+
+var stockMarketSymbols=[
+ {symbol:"NASDAQ:AAPL",name:"Apple Inc."},
+ {symbol:"NASDAQ:MSFT",name:"Microsoft Corporation"},
+ {symbol:"NASDAQ:TSLA",name:"Tesla, Inc."},
+ {symbol:"NASDAQ:NVDA",name:"NVIDIA Corporation"},
+ {symbol:"NASDAQ:AMZN",name:"Amazon.com, Inc."},
+ {symbol:"NASDAQ:GOOGL",name:"Alphabet Inc."},
+ {symbol:"NASDAQ:META",name:"Meta Platforms, Inc."},
+ {symbol:"AMEX:SPY",name:"SPDR S&P 500 ETF"}
+];
+var activeStockSymbol="NASDAQ:AAPL";
+function tradingViewTheme(){return document.documentElement.dataset.theme==="light"?"light":"dark";}
+function mountStockTVWidget(containerId,widgetFile,config){
+ var box=$("#"+containerId);if(!box)return;
+ box.innerHTML="";
+ var wrap=document.createElement("div");wrap.className="tradingview-widget-container";wrap.style.width="100%";wrap.style.height="100%";
+ var widget=document.createElement("div");widget.className="tradingview-widget-container__widget";widget.style.width="100%";widget.style.height="100%";
+ wrap.appendChild(widget);
+ var script=document.createElement("script");script.src="https://s3.tradingview.com/external-embedding/"+widgetFile;script.async=true;
+ config.colorTheme=tradingViewTheme();config.isTransparent=true;config.locale="en";
+ script.text=JSON.stringify(config);wrap.appendChild(script);box.appendChild(wrap);
+}
+function mountStockAdvancedChart(symbol){
+ activeStockSymbol=symbol||activeStockSymbol||"NASDAQ:AAPL";
+ mountStockTVWidget("stock-advanced-chart","embed-widget-advanced-chart.js",{
+  autosize:true,symbol:activeStockSymbol,interval:"D",timezone:"Etc/UTC",style:"1",
+  allow_symbol_change:true,calendar:false,details:true,hotlist:true,
+  hide_side_toolbar:false,save_image:false,support_host:"https://www.tradingview.com"
+ });
+}
+function renderStockMarket(){
+ var rows=stockMarketSymbols.map(function(stock){
+  return '<tr class="stock-market-row" data-stock-symbol="'+esc(stock.symbol)+'" tabindex="0" role="button" aria-label="Show '+esc(stock.name)+' chart">'+
+   '<td><strong>'+esc(stock.symbol.split(":")[1])+'</strong></td><td>'+esc(stock.name)+'</td>'+
+   '<td class="mono stock-live-placeholder" title="Live quote is available in the TradingView chart">Open chart</td>'+
+   '<td class="muted">—</td><td><button type="button" class="btn stock-trade-btn" data-stock-trade="'+esc(stock.symbol)+'">Trade</button></td></tr>';
+ }).join("");
+ $("#page-stock-mkt").innerHTML=
+  '<style>'+
+  '#page-stock-mkt .stock-ticker-card{padding:0;overflow:hidden;margin-bottom:16px}'+
+  '#page-stock-mkt .stock-ticker-widget{height:54px;min-height:54px}'+
+  '#page-stock-mkt .stock-terminal-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,3fr);gap:16px;align-items:start}'+
+  '#page-stock-mkt .stock-main-col,#page-stock-mkt .stock-side-col{display:grid;gap:16px;min-width:0}'+
+  '#page-stock-mkt .stock-chart-frame{height:500px;min-height:420px;overflow:hidden;border-radius:10px}'+
+  '#page-stock-mkt .stock-market-widget{height:360px;overflow:hidden;border-radius:10px}'+
+  '#page-stock-mkt .stock-hotlists-widget{height:520px;overflow:hidden;border-radius:10px}'+
+  '#page-stock-mkt .stock-market-row{cursor:pointer}'+
+  '#page-stock-mkt .stock-market-row:focus{outline:2px solid var(--gold-bright);outline-offset:-2px}'+
+  '#page-stock-mkt .stock-market-row:hover{background:var(--panel)}'+
+  '#page-stock-mkt .stock-live-placeholder{white-space:nowrap;font-size:12px}'+
+  '#page-stock-mkt .stock-trade-btn{padding:6px 10px;font-size:12px}'+
+  '#page-stock-mkt .stock-widget-note{font-size:12px;color:var(--muted);margin:8px 0 0}'+
+  '@media(max-width:900px){#page-stock-mkt .stock-terminal-grid{grid-template-columns:minmax(0,1fr)}#page-stock-mkt .stock-chart-frame{height:460px;min-height:380px}#page-stock-mkt .stock-market-widget{height:340px}#page-stock-mkt .stock-hotlists-widget{height:480px}}'+
+  '@media(max-width:560px){#page-stock-mkt .stock-chart-frame{height:420px;min-height:360px}#page-stock-mkt .stock-market-widget{height:320px}#page-stock-mkt .stock-hotlists-widget{height:450px}#page-stock-mkt .table-wrap{overflow-x:auto}#page-stock-mkt .data-table{min-width:620px}}'+
+  '</style>'+
+  pageHeading("Stock market","Fargo Capitol trading terminal · Live market widgets")+
+  '<div class="section-card stock-ticker-card"><div id="stock-ticker-tape" class="stock-ticker-widget"></div></div>'+
+  '<div class="stock-terminal-grid">'+
+   '<div class="stock-main-col">'+
+    '<div class="section-card"><div class="sc-head"><h3>Advanced market chart</h3><span class="muted" id="stock-active-symbol">'+esc(activeStockSymbol)+'</span></div><div id="stock-advanced-chart" class="stock-chart-frame"></div><p class="stock-widget-note">Chart and market data supplied by TradingView. Select a stock below to change the chart.</p></div>'+
+    '<div class="section-card"><div class="sc-head"><h3>Popular stocks</h3><span class="muted">Select a row to view its chart</span></div>'+
+    table(["Symbol","Name","Price","Change","Action"],rows,"No stock symbols available.")+
+    '<p class="stock-widget-note">The table does not fabricate quotes. Open a symbol in the live TradingView chart for its current price and performance.</p></div>'+
+   '</div>'+
+   '<aside class="stock-side-col">'+
+    '<div class="section-card"><div class="sc-head"><h3>Market overview</h3><span class="muted">Major indices</span></div><div id="stock-market-overview" class="stock-market-widget"></div></div>'+
+    '<div class="section-card"><div class="sc-head"><h3>Market movers</h3><span class="muted">US stocks</span></div><div id="stock-hotlists" class="stock-hotlists-widget"></div></div>'+
+   '</aside>'+
+  '</div>';
+ mountStockTVWidget("stock-ticker-tape","embed-widget-ticker-tape.js",{
+  symbols:[
+   {proName:"FOREXCOM:SPXUSD",title:"S&P 500"},
+   {proName:"NASDAQ:IXIC",title:"NASDAQ"},
+   {proName:"DJ:DJI",title:"Dow Jones"},
+   {proName:"NASDAQ:AAPL",title:"Apple"},
+   {proName:"NASDAQ:TSLA",title:"Tesla"},
+   {proName:"AMEX:SPY",title:"SPY"},
+   {proName:"NASDAQ:MSFT",title:"Microsoft"}
+  ],showSymbolLogo:true,displayMode:"adaptive"
+ });
+ mountStockAdvancedChart(activeStockSymbol);
+ mountStockTVWidget("stock-market-overview","embed-widget-market-overview.js",{
+  tabs:[{title:"Indices",symbols:[
+   {s:"FOREXCOM:SPXUSD",d:"S&P 500"},
+   {s:"NASDAQ:IXIC",d:"NASDAQ Composite"},
+   {s:"DJ:DJI",d:"Dow Jones"}
+  ]}],showMarketStatus:true,showSymbolLogo:true,showFloatingTooltip:true,
+  width:"100%",height:"100%",showVolume:false,showMA:false
+ });
+ mountStockTVWidget("stock-hotlists","embed-widget-hotlists.js",{
+  exchange:"US",showChart:true,showSymbolLogo:true,showVolume:true,
+  dateRange:"1D",sortBy:"change",sortOrder:"desc",width:"100%",height:"100%"
+ });
+}
+function selectStockForChart(symbol){
+ if(!stockMarketSymbols.some(function(stock){return stock.symbol===symbol;}))return;
+ activeStockSymbol=symbol;
+ var label=$("#stock-active-symbol");if(label)label.textContent=symbol;
+ mountStockAdvancedChart(symbol);
+}
+function handleStockMarketClick(event){
+ var trade=event.target.closest("[data-stock-trade]");
+ if(trade){event.stopPropagation();toast("Stock order execution is not enabled yet. No trade has been placed.");return;}
+ var row=event.target.closest("[data-stock-symbol]");
+ if(row)selectStockForChart(row.dataset.stockSymbol);
+}
+
 function renderCrypto(){var symbols=["BITSTAMP:BTCUSD","BITSTAMP:ETHUSD","BINANCE:SOLUSDT"];$("#page-crypto").innerHTML=pageHeading("Crypto markets","Live chart provided by TradingView")+'<div class="section-card"><div class="field"><label for="crypto-symbol">Market</label><select id="crypto-symbol">'+symbols.map(function(s){return '<option value="'+s+'">'+s.split(":")[1]+'</option>';}).join("")+'</select></div><div id="tv-market-box" style="height:480px;border-radius:10px;overflow:hidden"></div></div>';mountTradingView(symbols[0]);}
 function mountTradingView(symbol){var box=$("#tv-market-box");if(!box)return;box.innerHTML="";var wrap=document.createElement("div");wrap.className="tradingview-widget-container";wrap.style.height="100%";var widget=document.createElement("div");widget.className="tradingview-widget-container__widget";widget.style.height="100%";wrap.appendChild(widget);var script=document.createElement("script");script.src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";script.async=true;script.text=JSON.stringify({autosize:true,symbol:symbol,interval:"D",timezone:"Etc/UTC",theme:document.documentElement.dataset.theme==="light"?"light":"dark",style:"1",locale:"en",allow_symbol_change:true,calendar:false,support_host:"https://www.tradingview.com"});wrap.appendChild(script);box.appendChild(wrap);}
 const depositNetworkOptions={BTC:["Bitcoin"],ETH:["ERC20"],USDT:["TRC20"],USDC:["ERC20"],SOL:["Solana"],BNB:["BEP20"]};
@@ -944,9 +1052,10 @@ renderSafely("deposit addresses",loadDepositWallets);
 renderSafely("withdrawals",renderWithdraw);
 renderSafely("settings",renderSettings);
 renderSafely("crypto",renderCrypto);
+renderSafely("stock market",renderStockMarket);
 renderSafely("loans",renderLoans);
 renderSafely("loan history",renderLoanHistory);
-["stock-mkt","signals","refer","affiliate","staking","trading","returns"].forEach(function(id){renderSafely(id,function(){placeholder(id,meta[id][1]);});});
+["signals","refer","affiliate","staking","trading","returns"].forEach(function(id){renderSafely(id,function(){placeholder(id,meta[id][1]);});});
 await loadNotifications();
 }
 document.addEventListener("click",async function(e){
@@ -960,7 +1069,7 @@ $("#tb-burger").addEventListener("click",function(){$("#dash-sidebar").classList
 $("#notif-button").addEventListener("click",function(){var opened=$("#notif-panel").classList.toggle("open");$("#profile-panel").classList.remove("open");if(opened)loadNotifications();});$("#profile-button").addEventListener("click",function(){$("#profile-panel").classList.toggle("open");$("#notif-panel").classList.remove("open");});document.addEventListener("click",function(e){if(!e.target.closest("#notif-panel,#notif-button"))$("#notif-panel").classList.remove("open");if(!e.target.closest("#profile-panel,#profile-button"))$("#profile-panel").classList.remove("open");});
 async function logout(){try{if(Api.clearToken)Api.clearToken();}finally{location.href="/login.html";}}$("#logout-link").addEventListener("click",function(e){e.preventDefault();logout();});$("#profile-logout").addEventListener("click",logout);
 $("#refer-copy").addEventListener("click",function(){var v=$("#refer-input").value;if(!v){toast("Referral link is not available yet.");return;}if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(function(){toast("Referral link copied.");}).catch(function(){toast("Could not copy referral link.");});else toast(v);});
-$("#theme-toggle-btn").addEventListener("click",function(){var next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("fcl_theme",next);}catch(e){}});
+$("#theme-toggle-btn").addEventListener("click",function(){var next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("fcl_theme",next);}catch(e){}if($("#page-stock-mkt")&&$("#page-stock-mkt").innerHTML.indexOf("stock-terminal-grid")!==-1)renderStockMarket();});
 var selectedCopyFunding="balance";
 function savedWalletForCopy(){var wallets=Array.isArray(state.wallets)?state.wallets:[];return wallets.find(function(w){return w&&w.address;})||null;}
 function updateCopyFundingUI(){var crypto=selectedCopyFunding==="crypto";$$("[data-copy-source]").forEach(function(card){card.classList.toggle("active",card.dataset.copySource===selectedCopyFunding);});var amount=Number($("#cm-amount").value||0),minimum=Number($("#cm-confirm").dataset.minimum||0);var error=$("#cm-error");error.textContent="";var disabled=false;if(!Number.isFinite(amount)||amount<minimum){error.textContent="Enter an amount at least equal to the trader minimum.";disabled=true;}else if(crypto){error.textContent="Crypto wallet funding is not enabled. A saved public address is not a verified wallet connection.";disabled=true;}else if(zeroPlan()||amount>rawBalance()){error.textContent="Insufficient available account balance or an eligible account plan is required.";disabled=true;}$("#cm-confirm").disabled=disabled;}
@@ -973,6 +1082,7 @@ async function stopCopy(id){try{await req("/portfolio/copy-traders/"+encodeURICo
 // Crypto funding is a visual preview only until verified deposit addresses and backend verification are configured.
 $("#notif-mark-all").addEventListener("click",async function(){var button=$("#notif-mark-all");button.disabled=true;try{await req("/notifications/read-all",{method:"POST"});await loadNotifications();$("#notif-panel").classList.remove("open");$("#notif-button").setAttribute("aria-expanded","false");toast("All notifications marked as read.");}catch(e){toast("Could not update notifications.");}finally{button.disabled=false;}});
 $("#page-crypto").addEventListener("change",function(e){if(e.target.id==="crypto-symbol")mountTradingView(e.target.value);});
+document.addEventListener("click",handleStockMarketClick);
 document.addEventListener("DOMContentLoaded",function(){});
 
 try{history.replaceState({fargoDashboard:true,fargoPage:state.page},"",location.pathname+location.search);}catch(e){}
