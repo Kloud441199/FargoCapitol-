@@ -1136,7 +1136,7 @@ async def submit_deposit(
 
 # --- 6B. DASHBOARD ACCOUNT DATA ---
 @app.get("/api/portfolio")
-def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+async def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     # Mature plans first so expired allocations are returned before calculating net worth.
     mature_service_plans(db, user_id=user["id"])
     refreshed_user = db.query(User).filter(User.id == user["id"]).first()
@@ -1154,18 +1154,69 @@ def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(
         StockPosition.user_id == user["id"],
         StockPosition.quantity > 0
     ).order_by(StockPosition.symbol.asc()).all()
-    stock_positions = [{
-        "id": row.id, "symbol": row.symbol, "name": row.company_name,
-        "qty": float(row.quantity), "quantity": float(row.quantity),
-        "average_price": float(row.average_price), "price": float(row.last_price),
-        "market_value": round(float(row.quantity) * float(row.last_price), 2),
-        "unrealized_pl": round(float(row.quantity) * (float(row.last_price) - float(row.average_price)), 2)
-    } for row in stock_rows]
-    stock_value = sum((Decimal(str(item["market_value"])) for item in stock_positions), Decimal("0.00"))
-    stock_cost_basis = sum((Decimal(str(item["qty"])) * Decimal(str(item["average_price"])) for item in stock_positions), Decimal("0.00"))
-    # No exchange/custody integration currently verifies crypto balances.
+
+    company_names = {
+        "TSLA": "Tesla, Inc.", "NVDA": "NVIDIA Corporation",
+        "AMZN": "Amazon.com, Inc.", "GOOGL": "Alphabet Inc.",
+        "META": "Meta Platforms, Inc."
+    }
+    quote_map = {}
+    if stock_rows:
+        try:
+            quote_payload = await get_stock_market_quotes(
+                ",".join(row.symbol for row in stock_rows)
+            )
+            quote_map = quote_payload.get("quotes", {})
+        except Exception:
+            # Portfolio and cash access must remain available during a quote-provider outage.
+            quote_map = {}
+
+    stock_positions = []
+    for row in stock_rows:
+        shares = Decimal(str(row.quantity or 0))
+        average_price = Decimal(str(row.average_price or 0))
+        quote = quote_map.get(row.symbol, {}) if isinstance(quote_map, dict) else {}
+        quote_price = quote.get("price") if isinstance(quote, dict) else None
+        is_live = quote_price is not None and math.isfinite(float(quote_price)) and float(quote_price) > 0
+        current_price = Decimal(str(quote_price)) if is_live else average_price
+        market_value = (shares * current_price).quantize(Decimal("0.01"))
+        invested = Decimal(str(row.total_invested_usd or 0)).quantize(Decimal("0.01"))
+        unrealized = (market_value - invested).quantize(Decimal("0.01"))
+        stock_positions.append({
+            "id": row.id,
+            "symbol": row.symbol,
+            "name": company_names.get(row.symbol, row.symbol),
+            "qty": float(shares),
+            "quantity": float(shares),
+            "shares_owned": float(shares),
+            "average_price": float(average_price),
+            "average_buy_price": float(average_price),
+            "total_invested_usd": float(invested),
+            "price": float(current_price),
+            "current_price": float(current_price),
+            "current_price_is_live": bool(is_live),
+            "current_market_value": float(market_value),
+            "market_value": float(market_value),
+            "unrealized_pl": float(unrealized),
+            "quote_status": "live" if is_live else "last_known_cost_basis",
+        })
+
+    stock_value = sum(
+        (Decimal(str(item["current_market_value"])) for item in stock_positions),
+        Decimal("0.00")
+    )
+    stock_cost_basis = sum(
+        (Decimal(str(item["total_invested_usd"])) for item in stock_positions),
+        Decimal("0.00")
+    )
+    # Crypto remains included only when a separately verified balance is available.
     verified_crypto_balance = 0.0
-    portfolio_value = round(account_balance + service_value + float(stock_value) + verified_crypto_balance, 2)
+    portfolio_value = round(
+        account_balance + service_value + float(stock_value) + verified_crypto_balance, 2
+    )
+    total_unrealized_pl = round(
+        sum(item["unrealized_pl"] for item in stock_positions), 2
+    )
     return {
         "account": {
             "available_balance": round(account_balance, 2),
@@ -1173,6 +1224,7 @@ def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(
             "service_balance": service_value,
             "verified_crypto_balance": verified_crypto_balance,
             "stock_value": round(float(stock_value), 2),
+            "current_market_value": round(float(stock_value), 2),
             "portfolio_value": portfolio_value,
             "balance": round(account_balance, 2),
             "cost_basis": round(float(stock_cost_basis), 2),
@@ -1188,7 +1240,9 @@ def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(
             "status": plan.status,
         } for plan in plans],
         "positions": stock_positions,
-        "unrealized_pl": round(sum(item["unrealized_pl"] for item in stock_positions), 2) if stock_positions else 0.0,
+        "stock_holdings": stock_positions,
+        "crypto_positions": [],
+        "unrealized_pl": total_unrealized_pl,
     }
 
 
