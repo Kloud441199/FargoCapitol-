@@ -635,6 +635,7 @@ def login(user: UserLogin, request: Request, db: Session = Depends(get_db)):
 # Quotes are cached briefly to reduce upstream requests and avoid unnecessary rate limits.
 _STOCK_QUOTE_CACHE = {}
 _STOCK_QUOTE_CACHE_AT = None
+_STOCK_QUOTE_CACHE_UPDATED = {}
 _STOCK_QUOTE_CACHE_TTL_SECONDS = 30
 _STOCK_QUOTE_SYMBOLS = {"TSLA", "NVDA", "AMZN", "GOOGL", "META"}
 
@@ -691,13 +692,13 @@ async def get_stock_market_quotes(symbols: str = "TSLA,NVDA,AMZN,GOOGL,META"):
         raise HTTPException(status_code=400, detail="No supported stock symbols were requested.")
 
     now = datetime.now(timezone.utc)
-    cache_is_fresh = (
-        _STOCK_QUOTE_CACHE_AT is not None
-        and (now - _STOCK_QUOTE_CACHE_AT).total_seconds() < _STOCK_QUOTE_CACHE_TTL_SECONDS
-    )
-    # A fresh global cache timestamp must not suppress fetching a newly requested ticker.
-    tickers_to_fetch = requested if not cache_is_fresh else [
-        ticker for ticker in requested if ticker not in _STOCK_QUOTE_CACHE
+    # Cache freshness is tracked per symbol so one user's ticker request cannot
+    # make another symbol appear fresh when its quote is older than the TTL.
+    tickers_to_fetch = [
+        ticker for ticker in requested
+        if ticker not in _STOCK_QUOTE_CACHE
+        or ticker not in _STOCK_QUOTE_CACHE_UPDATED
+        or (now - _STOCK_QUOTE_CACHE_UPDATED[ticker]).total_seconds() >= _STOCK_QUOTE_CACHE_TTL_SECONDS
     ]
     if tickers_to_fetch:
         results = await asyncio.gather(
@@ -714,6 +715,7 @@ async def get_stock_market_quotes(symbols: str = "TSLA,NVDA,AMZN,GOOGL,META"):
         for ticker, quote in refreshed.items():
             if "price" in quote:
                 _STOCK_QUOTE_CACHE[ticker] = quote
+                _STOCK_QUOTE_CACHE_UPDATED[ticker] = now
         _STOCK_QUOTE_CACHE_AT = now
 
     quotes = {}
