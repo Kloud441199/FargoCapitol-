@@ -679,7 +679,7 @@ window.fargoDonutCharts[chartKey]=new Chart(canvas.getContext("2d"),{
  }}
 });
 }
-function loadAccruedYields(){
+async function loadAccruedYields(){
 var host=$("#accrued-yields");if(!host)return;
 try{
 var data=await req("/daily-yields"),entries=Array.isArray(data.entries)?data.entries:[];
