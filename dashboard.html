@@ -597,7 +597,8 @@ function drawOverviewHoldings(pos,id){
 var canvas=$("#"+id);if(!canvas)return;
 if(!window.Chart){console.error("Chart.js is unavailable; holdings chart was not rendered.");return;}
 window.fargoDonutCharts=window.fargoDonutCharts||{};
-if(window.fargoDonutCharts[id]){window.fargoDonutCharts[id].destroy();delete window.fargoDonutCharts[id];}
+var chartKey=id;
+if(window.fargoDonutCharts[chartKey]){window.fargoDonutCharts[chartKey].destroy();delete window.fargoDonutCharts[chartKey];}
 var rows=(Array.isArray(pos)?pos:[]).map(function(item){
 var symbol=String(item.symbol||item.base_asset||"").toUpperCase();var names={AAPL:"Apple Inc.",TSLA:"Tesla, Inc.",NVDA:"NVIDIA Corporation",AMZN:"Amazon.com, Inc.",GOOGL:"Alphabet Inc.",META:"Meta Platforms, Inc.",MSFT:"Microsoft Corporation",SPY:"SPDR S&P 500 ETF"};var label=String(item.company_name||item.name||names[symbol]||symbol||"Asset");
 var value=Number(item.current_market_value??item.market_value??item.value_usd??0);
@@ -607,11 +608,19 @@ if(!rows.length)return;
 var root=getComputedStyle(document.documentElement);
 var textColor=root.getPropertyValue("--text").trim()||"#edf3f8";
 var panelColor=root.getPropertyValue("--panel").trim()||"#101c2d";
-var colors=["#10b981","#d8b56d","#3b82f6","#8b5cf6"];
-window.fargoDonutCharts[id]=new Chart(canvas.getContext("2d"),{
-type:"doughnut",
-data:{labels:rows.map(function(item){return item.label;}),datasets:[{data:rows.map(function(item){return item.value;}),backgroundColor:rows.map(function(item,index){return colors[index%colors.length];}),borderColor:panelColor,borderWidth:3,hoverOffset:7}]},
-options:{responsive:true,maintainAspectRatio:false,cutout:"68%",plugins:{legend:{display:true,position:"bottom",labels:{color:textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},tooltip:{backgroundColor:panelColor,titleColor:textColor,bodyColor:textColor,borderColor:root.getPropertyValue("--line").trim()||"rgba(148,163,184,.2)",borderWidth:1,callbacks:{label:function(context){return " "+context.label+": "+money(context.parsed);}}}}}
+var borderColor=root.getPropertyValue("--line").trim()||"rgba(148,163,184,.2)";
+var colors=["#20a879","#d8b56d","#3b82f6","#a855f7","#f97316","#ec4899","#06b6d4","#84cc16"];
+function segmentColor(index){
+ if(index<colors.length)return colors[index];
+ return "hsl("+Math.round((index-colors.length)*137.508%360)+",68%,52%)";
+}
+window.fargoDonutCharts[chartKey]=new Chart(canvas.getContext("2d"),{
+ type:"doughnut",
+ data:{labels:rows.map(function(item){return item.label;}),datasets:[{data:rows.map(function(item){return item.value;}),backgroundColor:rows.map(function(item,index){return segmentColor(index);}),borderColor:panelColor,borderWidth:3,hoverOffset:7}]},
+ options:{responsive:true,maintainAspectRatio:false,cutout:"68%",plugins:{
+  legend:{display:true,position:"bottom",labels:{color:getComputedStyle(document.documentElement).getPropertyValue("--text").trim()||textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},
+  tooltip:{backgroundColor:panelColor,titleColor:textColor,bodyColor:textColor,footerColor:textColor,borderColor:borderColor,borderWidth:1,callbacks:{label:function(context){return " "+context.label+": "+money(context.parsed);}}}
+ }}
 });
 }
 function mountOverviewMarket(){
@@ -641,8 +650,8 @@ $("#page-portfolio").innerHTML=pageHeading("Portfolio overview","Live valuation 
 drawPortfolio(allocationPositions);loadAccruedYields();
 }
 function drawPortfolio(pos){
-var canvas=$("#portfolio-canvas");if(!canvas)return;
-if(!window.Chart){console.error("Chart.js is unavailable; portfolio allocation chart was not rendered.");return;}
+var canvas=$("#"+"portfolio-canvas");if(!canvas)return;
+if(!window.Chart){console.error("Chart.js is unavailable; holdings chart was not rendered.");return;}
 window.fargoDonutCharts=window.fargoDonutCharts||{};
 var chartKey="portfolio-allocation";
 if(window.fargoDonutCharts[chartKey]){window.fargoDonutCharts[chartKey].destroy();delete window.fargoDonutCharts[chartKey];}
@@ -655,14 +664,22 @@ if(!rows.length)return;
 var root=getComputedStyle(document.documentElement);
 var textColor=root.getPropertyValue("--text").trim()||"#edf3f8";
 var panelColor=root.getPropertyValue("--panel").trim()||"#101c2d";
-var colors=["#10b981","#d8b56d","#3b82f6","#8b5cf6"];
+var borderColor=root.getPropertyValue("--line").trim()||"rgba(148,163,184,.2)";
+var colors=["#20a879","#d8b56d","#3b82f6","#a855f7","#f97316","#ec4899","#06b6d4","#84cc16"];
+function segmentColor(index){
+ if(index<colors.length)return colors[index];
+ return "hsl("+Math.round((index-colors.length)*137.508%360)+",68%,52%)";
+}
 window.fargoDonutCharts[chartKey]=new Chart(canvas.getContext("2d"),{
-type:"doughnut",
-data:{labels:rows.map(function(item){return item.label;}),datasets:[{data:rows.map(function(item){return item.value;}),backgroundColor:rows.map(function(item,index){return colors[index%colors.length];}),borderColor:panelColor,borderWidth:3,hoverOffset:7}]},
-options:{responsive:true,maintainAspectRatio:false,cutout:"68%",plugins:{legend:{display:true,position:"bottom",labels:{color:textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},tooltip:{backgroundColor:panelColor,titleColor:textColor,bodyColor:textColor,borderColor:root.getPropertyValue("--line").trim()||"rgba(148,163,184,.2)",borderWidth:1,callbacks:{label:function(context){return " "+context.label+": "+money(context.parsed);}}}}}
+ type:"doughnut",
+ data:{labels:rows.map(function(item){return item.label;}),datasets:[{data:rows.map(function(item){return item.value;}),backgroundColor:rows.map(function(item,index){return segmentColor(index);}),borderColor:panelColor,borderWidth:3,hoverOffset:7}]},
+ options:{responsive:true,maintainAspectRatio:false,cutout:"68%",plugins:{
+  legend:{display:true,position:"bottom",labels:{color:getComputedStyle(document.documentElement).getPropertyValue("--text").trim()||textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},
+  tooltip:{backgroundColor:panelColor,titleColor:textColor,bodyColor:textColor,footerColor:textColor,borderColor:borderColor,borderWidth:1,callbacks:{label:function(context){return " "+context.label+": "+money(context.parsed);}}}
+ }}
 });
 }
-async function loadAccruedYields(){
+function loadAccruedYields(){
 var host=$("#accrued-yields");if(!host)return;
 try{
 var data=await req("/daily-yields"),entries=Array.isArray(data.entries)?data.entries:[];
