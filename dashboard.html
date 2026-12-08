@@ -1050,7 +1050,7 @@ async function openStockTradeModal(symbol){
  $("#trade-confirm-button").textContent="Confirm Buy";
  $("#trade-confirm-button").classList.remove("sell");
  $("#trade-confirm-button").disabled=false;
- $("[data-stock-trade-action]").forEach(function(button){button.classList.toggle("active",button.dataset.stockTradeAction==="buy");});
+ document.querySelectorAll("[data-stock-trade-action]").forEach(function(button){button.classList.toggle("active",button.dataset.stockTradeAction==="buy");});
  $("#trade-modal-backdrop").classList.add("open");
  setTimeout(function(){var input=$("#trade-usd-amount");if(input)input.focus();},30);
 }
@@ -1100,7 +1100,7 @@ function handleStockMarketClick(event){
  var action=event.target.closest("[data-stock-trade-action]");
  if(action){
   stockTradeState.action=action.dataset.stockTradeAction;
-  $("[data-stock-trade-action]").forEach(function(button){button.classList.toggle("active",button===action);});
+  document.querySelectorAll("[data-stock-trade-action]").forEach(function(button){button.classList.toggle("active",button===action);});
   var confirm=$("#trade-confirm-button");
   if(confirm){confirm.textContent=stockTradeState.action==="buy"?"Confirm Buy":"Confirm Sell";confirm.classList.toggle("sell",stockTradeState.action==="sell");}
   var error=$("#trade-modal-error");if(error)error.textContent="";
