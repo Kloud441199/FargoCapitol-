@@ -1358,7 +1358,7 @@ async function refreshCryptoMarketPrices(){
  if(cryptoMarketLoading)return;cryptoMarketLoading=true;var status=$("#crypto-price-status");
  try{
   var symbols=cryptoMarketAssets.map(function(asset){return asset.symbol;}).join(","),response=await req("/market/crypto?symbols="+encodeURIComponent(symbols)),quotes=response&&response.quotes||{};
-  Object.keys(quotes).forEach(function(symbol){var row=quotes[symbol],price=Number(row&&row.price);if(Number.isFinite(price)&&price>0)cryptoMarketQuotes[symbol]={price:price,change:cryptoMarketQuotes[symbol]?cryptoMarketQuotes[symbol].change:null};});
+  Object.keys(quotes).forEach(function(symbol){var row=quotes[symbol],price=Number(row&&row.price);if(Number.isFinite(price)&&price>0)cryptoMarketQuotes[symbol]={price:price,change:row&&row.change_percent!=null?Number(row.change_percent):null};});
   cryptoMarketUpdatedAt=Date.now();
  }catch(error){console.warn("Crypto market prices:",error);}
  finally{
