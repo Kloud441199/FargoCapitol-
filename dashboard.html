@@ -924,39 +924,44 @@ async function fetchStockPrices(){
  var tickers=["TSLA","NVDA","AMZN","GOOGL","META"];
  var status=$("#stock-price-status");
  if(status)status.textContent="Refreshing live stock quotes…";
- // Yahoo's public chart endpoint works without an API key in many browsers.
- // For production reliability, replace this URL with your licensed market-data
- // provider endpoint and add its API key through a backend environment variable,
- // never directly in dashboard.html.
- await Promise.all(tickers.map(async function(ticker){
-  var priceCell=$('[data-stock-price="'+ticker+'"]');
-  var changeCell=$('[data-stock-change="'+ticker+'"]');
-  if(!priceCell||!changeCell)return;
-  try{
-   var url="https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(ticker)+"?range=1d&interval=1m";
-   var response=await fetch(url,{headers:{Accept:"application/json"},cache:"no-store"});
-   if(!response.ok)throw new Error("Quote endpoint returned "+response.status);
-   var payload=await response.json();
-   var result=payload&&payload.chart&&payload.chart.result&&payload.chart.result[0];
-   var meta=result&&result.meta;
-   var price=meta&&Number(meta.regularMarketPrice);
-   var previous=meta&&Number(meta.chartPreviousClose||meta.previousClose);
-   if(!Number.isFinite(price)||price<=0||!Number.isFinite(previous)||previous<=0)throw new Error("Quote data unavailable");
-   var change=((price-previous)/previous)*100;
+ try{
+  var response=await fetch("/api/market/stocks?symbols="+encodeURIComponent(tickers.join(",")),{
+   headers:{Accept:"application/json"},cache:"no-store"
+  });
+  if(!response.ok)throw new Error("Fargo Capitol market API returned "+response.status);
+  var payload=await response.json();
+  var quotes=payload&&payload.quotes||{};
+  tickers.forEach(function(ticker){
+   var priceCell=$('[data-stock-price="'+ticker+'"]');
+   var changeCell=$('[data-stock-change="'+ticker+'"]');
+   if(!priceCell||!changeCell)return;
+   var quote=quotes[ticker];
+   var price=quote&&Number(quote.price);
+   var change=quote&&Number(quote.change_percent);
+   if(!quote||quote.error||!Number.isFinite(price)||price<=0||!Number.isFinite(change)){
+    priceCell.textContent="Unavailable";
+    changeCell.textContent="—";
+    changeCell.classList.remove("positive","negative");
+    changeCell.title="The backend could not retrieve this quote";
+    return;
+   }
    priceCell.textContent="$"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
    changeCell.textContent=(change>0?"+":"")+change.toFixed(2)+"%";
    changeCell.classList.toggle("positive",change>=0);
    changeCell.classList.toggle("negative",change<0);
    changeCell.title="Compared with previous market close";
-  }catch(error){
-   priceCell.textContent="Unavailable";
-   changeCell.textContent="—";
-   changeCell.classList.remove("positive","negative");
-   changeCell.title="Live quote could not be retrieved";
-   console.warn("Stock quote unavailable for "+ticker+":",error);
-  }
- }));
- if(status)status.textContent="Yahoo Finance quotes · Last checked "+new Date().toLocaleTimeString();
+  });
+  if(status)status.textContent=(payload.source||"Market data")+" · Last checked "+new Date(payload.updated_at||Date.now()).toLocaleTimeString();
+ }catch(error){
+  if(status)status.textContent="Market quotes temporarily unavailable";
+  tickers.forEach(function(ticker){
+   var priceCell=$('[data-stock-price="'+ticker+'"]');
+   var changeCell=$('[data-stock-change="'+ticker+'"]');
+   if(priceCell)priceCell.textContent="Unavailable";
+   if(changeCell){changeCell.textContent="—";changeCell.classList.remove("positive","negative");}
+  });
+  console.warn("Stock quote request failed:",error);
+ }
 }
 
 function selectStockForChart(symbol){
