@@ -1020,7 +1020,7 @@ function openPortfolioStockChart(symbol){
  });
 }
 function closePortfolioStockChart(){var modal=$("#portfolio-stock-chart-backdrop");if(modal)modal.classList.remove("open");}
-\nvar stockTradeState={symbol:"",company:"",price:0,action:"buy",busy:false};
+var stockTradeState={symbol:"",company:"",price:0,action:"buy",busy:false};
 function ensureStockTradeModal(){
  if($("#trade-modal-backdrop"))return;
  var style=document.createElement("style");
