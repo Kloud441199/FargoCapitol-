@@ -678,38 +678,60 @@ _CRYPTO_QUOTE_CACHE = {}
 _CRYPTO_QUOTE_CACHE_AT = {}
 
 
+def _fetch_crypto_quotes(symbols):
+    requested = []
+    for raw_symbol in symbols:
+        symbol = str(raw_symbol).strip().upper()
+        if symbol in CRYPTO_ASSETS and symbol not in requested:
+            requested.append(symbol)
+    if not requested:
+        return {}
+
+    now = datetime.now(timezone.utc)
+    missing = [
+        symbol for symbol in requested
+        if symbol not in _CRYPTO_QUOTE_CACHE
+        or symbol not in _CRYPTO_QUOTE_CACHE_AT
+        or (now - _CRYPTO_QUOTE_CACHE_AT[symbol]).total_seconds() >= 15
+    ]
+    if missing:
+        coin_ids = ",".join(CRYPTO_ASSETS[symbol][0] for symbol in missing)
+        url = (
+            "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids="
+            + coin_ids + "&price_change_percentage=24h"
+        )
+        request = URLRequest(url, headers={"Accept": "application/json", "User-Agent": "FargoCapitol/1.0"})
+        with urlopen(request, timeout=8) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        rows = payload if isinstance(payload, list) else []
+        by_id = {row.get("id"): row for row in rows if isinstance(row, dict)}
+        for symbol in missing:
+            coin_id, name = CRYPTO_ASSETS[symbol]
+            market = by_id.get(coin_id)
+            if not market:
+                continue
+            price = float(market.get("current_price") or 0)
+            if not math.isfinite(price) or price <= 0:
+                continue
+            change = market.get("price_change_percentage_24h")
+            _CRYPTO_QUOTE_CACHE[symbol] = {
+                "symbol": symbol, "name": name, "price": price,
+                "change_percent": float(change) if change is not None else None,
+                "currency": "USD", "source": "CoinGecko"
+            }
+            _CRYPTO_QUOTE_CACHE_AT[symbol] = now
+
+    return {symbol: _CRYPTO_QUOTE_CACHE[symbol] for symbol in requested if symbol in _CRYPTO_QUOTE_CACHE}
+
+
 def _fetch_crypto_quote(symbol: str):
     symbol = symbol.strip().upper()
-    asset = CRYPTO_ASSETS.get(symbol)
-    if not asset:
+    if symbol not in CRYPTO_ASSETS:
         raise ValueError("Unsupported cryptocurrency")
-    now = datetime.now(timezone.utc)
-    cached = _CRYPTO_QUOTE_CACHE.get(symbol)
-    cached_at = _CRYPTO_QUOTE_CACHE_AT.get(symbol)
-    if cached and cached_at and (now - cached_at).total_seconds() < 15:
-        return cached
-    coin_id, name = asset
-    url = (
-        "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids="
-        + coin_id + "&price_change_percentage=24h"
-    )
-    request = URLRequest(url, headers={"Accept": "application/json", "User-Agent": "FargoCapitol/1.0"})
-    with urlopen(request, timeout=8) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    market = payload[0] if isinstance(payload, list) and payload else {}
-    price = float(market.get("current_price") or 0)
-    change = market.get("price_change_percentage_24h")
-    if not math.isfinite(price) or price <= 0:
+    quotes = _fetch_crypto_quotes([symbol])
+    if symbol not in quotes:
         raise ValueError("Crypto quote is unavailable")
-    quote = {
-        "symbol": symbol, "name": name, "price": price,
-        "change_percent": float(change) if change is not None else None,
-        "currency": "USD", "source": "CoinGecko"
-    }
-    _CRYPTO_QUOTE_CACHE[symbol] = quote
-    _CRYPTO_QUOTE_CACHE_AT[symbol] = now
-    return quote
-
+    return quotes[symbol]
 
 @app.get("/api/market/crypto")
 async def get_crypto_market_quotes(symbols: str = "BTC,ETH,SOL,BNB,XRP,ADA,DOGE"):
@@ -720,13 +742,14 @@ async def get_crypto_market_quotes(symbols: str = "BTC,ETH,SOL,BNB,XRP,ADA,DOGE"
             requested.append(symbol)
     if not requested:
         raise HTTPException(status_code=400, detail="No supported cryptocurrency symbols were requested.")
-    results = await asyncio.gather(
-        *[asyncio.to_thread(_fetch_crypto_quote, symbol) for symbol in requested],
-        return_exceptions=True
-    )
-    quotes = {}
-    for symbol, result in zip(requested, results):
-        quotes[symbol] = result if not isinstance(result, Exception) else {"error": "Quote temporarily unavailable"}
+    try:
+        refreshed = await asyncio.to_thread(_fetch_crypto_quotes, requested)
+    except Exception:
+        refreshed = {}
+    quotes = {
+        symbol: refreshed.get(symbol, {"error": "Quote temporarily unavailable"})
+        for symbol in requested
+    }
     return {"source": "CoinGecko", "updated_at": datetime.now(timezone.utc).isoformat(), "quotes": quotes}
 
 
@@ -1433,13 +1456,17 @@ async def get_portfolio(user: dict = Depends(get_current_user), db: Session = De
     crypto_positions = []
     crypto_quote_map = {}
     if crypto_rows:
-        crypto_results = await asyncio.gather(
-            *[asyncio.to_thread(_fetch_crypto_quote, row.symbol) for row in crypto_rows],
-            return_exceptions=True
-        )
-        for row, result in zip(crypto_rows, crypto_results):
-            if not isinstance(result, Exception):
-                crypto_quote_map[row.symbol] = result.get("price")
+        try:
+            crypto_quotes = await asyncio.to_thread(
+                _fetch_crypto_quotes, [row.symbol for row in crypto_rows]
+            )
+            crypto_quote_map = {
+                symbol: quote.get("price")
+                for symbol, quote in crypto_quotes.items()
+            }
+        except Exception:
+            # Preserve portfolio access with last-known cost basis during quote outages.
+            crypto_quote_map = {}
 
     for row in crypto_rows:
         quantity = Decimal(str(row.quantity or 0))
