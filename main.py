@@ -104,16 +104,15 @@ class Notification(Base):
 
 
 class StockPosition(Base):
-    __tablename__ = "stock_positions"
-    __table_args__ = (UniqueConstraint("user_id", "symbol", name="uq_stock_position_user_symbol"),)
+    __tablename__ = "user_stock_holdings"
+    __table_args__ = (UniqueConstraint("user_id", "symbol", name="uq_user_stock_holdings_user_symbol"),)
     id = Column(BigInteger, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     symbol = Column(String(12), nullable=False)
-    company_name = Column(String(160), nullable=False)
-    quantity = Column(Numeric(24, 8), nullable=False, default=0)
-    average_price = Column(Numeric(18, 6), nullable=False, default=0)
-    last_price = Column(Numeric(18, 6), nullable=False, default=0)
-    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    quantity = Column("shares_owned", Numeric(24, 8), nullable=False, default=0)
+    average_price = Column("average_buy_price", Numeric(18, 6), nullable=False, default=0)
+    total_invested_usd = Column(Numeric(18, 2), nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class StockTrade(Base):
@@ -340,8 +339,28 @@ class LoanApplication(Base):
     review_reason = Column(String(1000))
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 Base.metadata.create_all(bind=engine)
-# Add the receiving address snapshot to existing deposit tables without affecting prior records.
+# Preserve holdings created by the previous stock_positions schema during the table upgrade.
 with engine.begin() as connection:
+    connection.exec_driver_sql(
+        """
+        DO $
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = current_schema() AND table_name = 'stock_positions'
+            ) THEN
+                INSERT INTO user_stock_holdings
+                    (user_id, symbol, shares_owned, average_buy_price, total_invested_usd, created_at)
+                SELECT user_id, symbol, quantity, average_price,
+                       ROUND((quantity * average_price)::numeric, 2),
+                       COALESCE(updated_at, CURRENT_TIMESTAMP)
+                FROM stock_positions
+                WHERE quantity > 0
+                ON CONFLICT (user_id, symbol) DO NOTHING;
+            END IF;
+        END $;
+        """
+    )
     connection.exec_driver_sql(
         "ALTER TABLE deposit_submissions ADD COLUMN IF NOT EXISTS receiving_address VARCHAR(255)"
     )
@@ -788,28 +807,33 @@ async def submit_stock_trade(payload: StockTradeInput,
             account.balance = float((available - amount).quantize(Decimal("0.01")))
             if position:
                 old_qty = Decimal(str(position.quantity or 0))
-                old_cost = old_qty * Decimal(str(position.average_price or 0))
+                old_invested = Decimal(str(position.total_invested_usd or 0))
                 new_qty = old_qty + shares
-                position.average_price = ((old_cost + amount) / new_qty).quantize(Decimal("0.000001"))
+                new_invested = (old_invested + amount).quantize(Decimal("0.01"))
+                position.total_invested_usd = new_invested
+                position.average_price = (new_invested / new_qty).quantize(Decimal("0.000001"))
                 position.quantity = new_qty
-                position.last_price = execution_price
             else:
                 position = StockPosition(
-                    user_id=account.id, symbol=symbol, company_name=company_names[symbol],
-                    quantity=shares, average_price=(amount / shares).quantize(Decimal("0.000001")),
-                    last_price=execution_price
+                    user_id=account.id, symbol=symbol, quantity=shares,
+                    average_price=(amount / shares).quantize(Decimal("0.000001")),
+                    total_invested_usd=amount
                 )
                 db.add(position)
         else:
             if not position or Decimal(str(position.quantity or 0)) < shares:
                 raise HTTPException(status_code=400, detail="Insufficient shares available to sell.")
-            remaining = (Decimal(str(position.quantity)) - shares).quantize(Decimal("0.00000001"))
+            old_qty = Decimal(str(position.quantity or 0))
+            old_invested = Decimal(str(position.total_invested_usd or 0))
+            remaining = (old_qty - shares).quantize(Decimal("0.00000001"))
+            cost_released = (old_invested * shares / old_qty).quantize(Decimal("0.01"))
             account.balance = float((Decimal(str(account.balance or 0)) + amount).quantize(Decimal("0.01")))
             if remaining <= Decimal("0.00000000"):
                 db.delete(position)
             else:
                 position.quantity = remaining
-                position.last_price = execution_price
+                position.total_invested_usd = max(Decimal("0.00"), old_invested - cost_released)
+                position.average_price = (position.total_invested_usd / remaining).quantize(Decimal("0.000001"))
 
         trade = StockTrade(
             user_id=account.id, symbol=symbol, company_name=company_names[symbol],
@@ -1383,7 +1407,9 @@ def list_transactions(user: dict = Depends(get_current_user), db: Session = Depe
         StockTrade.user_id == user["id"]
     ).order_by(StockTrade.created_at.desc(), StockTrade.id.desc()).limit(200).all()
     stock_items = [{
-        "id": row.id, "type": "stock_" + row.action, "kind": "stock_" + row.action,
+        "id": row.id,
+        "type": "Stock Purchase" if row.action == "buy" else "Stock Sale",
+        "kind": "stock_" + row.action,
         "amount_usd": float(row.usd_amount), "symbol": row.symbol, "shares": float(row.shares),
         "price": float(row.price), "status": row.status,
         "reference": "STOCK-" + str(row.id),
