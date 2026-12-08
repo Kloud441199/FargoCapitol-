@@ -850,7 +850,7 @@ function renderStockMarket(){
    '<td><strong>'+esc(stock.symbol.split(":")[1])+'</strong></td><td>'+esc(stock.name)+'</td>'+
    '<td class="mono stock-live-placeholder" title="Live quote is available in the TradingView chart">Open chart</td>'+
    '<td class="muted">—</td><td><button type="button" class="btn stock-trade-btn" data-stock-trade="'+esc(stock.symbol)+'">Trade</button></td></tr>';
- }).join("");
+ });
  $("#page-stock-mkt").innerHTML=
   '<style>'+
   '#page-stock-mkt .stock-ticker-card{padding:0;overflow:hidden;margin-bottom:16px}'+
