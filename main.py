@@ -689,14 +689,23 @@ def _fetch_crypto_quote(symbol: str):
     if cached and cached_at and (now - cached_at).total_seconds() < 15:
         return cached
     coin_id, name = asset
-    url = "https://api.coingecko.com/api/v3/simple/price?ids=" + coin_id + "&vs_currencies=usd"
+    url = (
+        "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids="
+        + coin_id + "&price_change_percentage=24h"
+    )
     request = URLRequest(url, headers={"Accept": "application/json", "User-Agent": "FargoCapitol/1.0"})
     with urlopen(request, timeout=8) as response:
         payload = json.loads(response.read().decode("utf-8"))
-    price = float((payload.get(coin_id) or {}).get("usd") or 0)
+    market = payload[0] if isinstance(payload, list) and payload else {}
+    price = float(market.get("current_price") or 0)
+    change = market.get("price_change_percentage_24h")
     if not math.isfinite(price) or price <= 0:
         raise ValueError("Crypto quote is unavailable")
-    quote = {"symbol": symbol, "name": name, "price": price, "currency": "USD", "source": "CoinGecko"}
+    quote = {
+        "symbol": symbol, "name": name, "price": price,
+        "change_percent": float(change) if change is not None else None,
+        "currency": "USD", "source": "CoinGecko"
+    }
     _CRYPTO_QUOTE_CACHE[symbol] = quote
     _CRYPTO_QUOTE_CACHE_AT[symbol] = now
     return quote
