@@ -470,7 +470,7 @@ class CryptoTradeInput(BaseModel):
     amount: float = Field(..., gt=0, le=100000000)
     price: float = Field(..., gt=0, le=1000000000)
     total_usd: float = Field(..., gt=0, le=1000000000)
-    order_type: str = Field("market", min_length=5, max_length=5)
+    order_type: str = Field("market", min_length=5, max_length=6)
 
 
 class DepositReviewInput(BaseModel):
