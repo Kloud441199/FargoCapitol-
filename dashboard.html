@@ -610,18 +610,43 @@ script.text=JSON.stringify({colorTheme:document.documentElement.dataset.theme===
 wrap.appendChild(script);box.appendChild(wrap);
 }
 function loadPortfolio(){
-var p=state.portfolio||{},a=p.account||{},plans=Array.isArray(p.service_plans)?p.service_plans:[],pos=Array.isArray(p.positions)?p.positions:[];
-var cash=Number(a.cash_balance??a.available_balance??0),service=Number(a.service_balance||0),crypto=Number(a.verified_crypto_balance||0),total=Number(a.portfolio_value??(cash+service+crypto));
+var p=state.portfolio||{},a=p.account||{},plans=Array.isArray(p.service_plans)?p.service_plans:[],pos=Array.isArray(p.positions)?p.positions:[],cryptoPos=Array.isArray(p.crypto_positions)?p.crypto_positions:[];
+var cash=Number(a.cash_balance??a.available_balance??0),service=Number(a.service_balance||0),crypto=Number(a.verified_crypto_balance||0);
+var stockValue=pos.reduce(function(sum,x){return sum+Number(x.current_market_value??x.market_value??0);},0);
+var total=Number(a.portfolio_value??(cash+service+crypto+stockValue));
 var planRows=plans.map(function(x){return '<tr><td>'+esc(x.plan_name||"Service plan")+'</td><td class="mono">'+money(x.allocation_amount)+'</td><td class="mono">'+money(x.current_balance)+'</td><td>'+esc(x.term_days)+' days</td><td>'+new Date(x.expires_at).toLocaleDateString()+'</td></tr>';});
-$("#page-portfolio").innerHTML=pageHeading("Portfolio overview","Combined value of your available cash and active Services allocations",'<button class="btn btn-solid" data-page="fund">Fund account</button>')+
-'<div class="kpi-strip"><div class="kpi"><div class="kpi-label">Total portfolio value</div><div class="kpi-value">'+money(total)+'</div><div class="kpi-sub">Cash + Services + verified crypto</div></div><div class="kpi"><div class="kpi-label">Available cash</div><div class="kpi-value">'+money(cash)+'</div><div class="kpi-sub">Dashboard balance</div></div><div class="kpi"><div class="kpi-label">Services balance</div><div class="kpi-value">'+money(service)+'</div><div class="kpi-sub">Current active plan balances</div></div><div class="kpi"><div class="kpi-label">Verified crypto</div><div class="kpi-value">'+money(crypto)+'</div><div class="kpi-sub">Wallet balances not yet connected</div></div></div>'+
-'<div class="section-card"><div class="sc-head"><h3>Portfolio breakdown</h3></div>'+table(["Category","Value","Included in total"],['<tr><td>Available cash</td><td class="mono">'+money(cash)+'</td><td>Yes</td></tr>','<tr><td>Active Services</td><td class="mono">'+money(service)+'</td><td>Yes</td></tr>','<tr><td>Verified crypto holdings</td><td class="mono">'+money(crypto)+'</td><td>Yes</td></tr>','<tr><td><strong>Total portfolio value</strong></td><td class="mono"><strong>'+money(total)+'</strong></td><td><strong>Combined</strong></td></tr>'])+'</div>'+
+var stockRows=pos.map(function(x){
+ var symbol=String(x.symbol||"").toUpperCase(),qty=Number(x.shares_owned??x.qty??x.quantity??0),avg=Number(x.average_buy_price??x.average_price??0),price=Number(x.current_price??x.price??0),value=Number(x.current_market_value??x.market_value??qty*price),pl=Number(x.unrealized_pl??(value-Number(x.total_invested_usd||qty*avg)));
+ var plClass=pl>=0?"positive":"negative";
+ return '<tr><td><strong>'+esc(symbol)+'</strong><div class="muted">'+esc(x.name||"")+'</div></td>'+
+ '<td class="mono">'+qty.toFixed(8).replace(/0+$/,"").replace(/\.$/,"")+'</td>'+
+ '<td class="mono">'+money(avg)+'</td>'+
+ '<td class="mono">'+money(price)+(x.current_price_is_live?'':' <span class="muted">· stale</span>')+'</td>'+
+ '<td class="mono">'+money(value)+'</td><td class="mono '+plClass+'">'+money(pl)+'</td>'+
+ '<td><div class="stock-holding-actions"><button type="button" class="btn stock-holding-sell" data-portfolio-stock-sell="'+esc(symbol)+'">Sell</button><button type="button" class="btn stock-holding-chart" data-portfolio-stock-chart="'+esc(symbol)+'">Chart</button></div></td></tr>';
+});
+var allocationPositions=pos.concat(cryptoPos);
+$("#page-portfolio").innerHTML=pageHeading("Portfolio overview","Live valuation of your cash, Services allocations and investment holdings",'<button class="btn btn-solid" data-page="fund">Fund account</button>')+
+'<style>#page-portfolio .stock-holding-actions{display:flex;gap:7px;flex-wrap:wrap}#page-portfolio .stock-holding-actions .btn{padding:7px 10px;font-size:12px;min-height:32px}#page-portfolio .stock-holding-sell{background:#b42332!important;color:#fff!important;border-color:#b42332!important}#page-portfolio .stock-holding-chart{background:#2563eb!important;color:#fff!important;border-color:#2563eb!important}#page-portfolio .portfolio-table-wrap{width:100%;overflow-x:auto}#page-portfolio .portfolio-table-wrap table{min-width:820px;width:100%}#page-portfolio .portfolio-allocation-canvas{display:block;width:100%;height:210px}</style>'+
+'<div class="kpi-strip"><div class="kpi"><div class="kpi-label">Total portfolio value</div><div class="kpi-value">'+money(total)+'</div><div class="kpi-sub">Cash + Services + stocks + verified crypto</div></div><div class="kpi"><div class="kpi-label">Available cash</div><div class="kpi-value">'+money(cash)+'</div><div class="kpi-sub">Available to trade or withdraw</div></div><div class="kpi"><div class="kpi-label">Stock market value</div><div class="kpi-value">'+money(stockValue)+'</div><div class="kpi-sub">'+pos.length+' stock positions</div></div><div class="kpi"><div class="kpi-label">Services balance</div><div class="kpi-value">'+money(service)+'</div><div class="kpi-sub">Current active plan balances</div></div></div>'+
+'<div class="section-card"><div class="sc-head"><h3>Portfolio allocation</h3></div><canvas id="portfolio-canvas" class="portfolio-allocation-canvas" width="1000" height="230"></canvas>'+(allocationPositions.length?'':'<div class="empty-state">Allocation will appear as verified holdings become available.</div>')+'</div>'+
+'<div class="section-card"><div class="sc-head"><h3>Stock Holdings</h3><span class="muted">'+pos.length+' positions · live market pricing</span></div><div class="portfolio-table-wrap">'+table(["Asset (Symbol)","Shares","Avg Buy Price","Current Live Price","Market Value","P/L","Actions"],stockRows,"No stock holdings yet.")+'</div></div>'+
+'<div class="section-card"><div class="sc-head"><h3>Crypto holdings</h3></div>'+(cryptoPos.length?table(["Asset","Quantity","Market Value"],cryptoPos.map(function(x){return '<tr><td>'+esc(x.symbol||x.name||"Crypto")+'</td><td class="mono">'+esc(x.quantity??x.qty??"—")+'</td><td class="mono">'+money(x.current_market_value??x.market_value??0)+'</td></tr>';})):'<div class="empty-state">No verified crypto positions are currently available.</div>')+'</div>'+
+'<div class="section-card"><div class="sc-head"><h3>Portfolio breakdown</h3></div>'+table(["Category","Value","Included in total"],['<tr><td>Available cash</td><td class="mono">'+money(cash)+'</td><td>Yes</td></tr>','<tr><td>Active Services</td><td class="mono">'+money(service)+'</td><td>Yes</td></tr>','<tr><td>Stock holdings</td><td class="mono">'+money(stockValue)+'</td><td>Yes</td></tr>','<tr><td>Verified crypto holdings</td><td class="mono">'+money(crypto)+'</td><td>Yes</td></tr>','<tr><td><strong>Total portfolio value</strong></td><td class="mono"><strong>'+money(total)+'</strong></td><td><strong>Combined</strong></td></tr>'])+'</div>'+
 '<div class="section-card"><div class="sc-head"><h3>Active Services allocations</h3><a data-page="services">Manage services →</a></div>'+table(["Plan","Original allocation","Current value","Term","Expiry"],planRows,"No active Services allocations.")+'</div>'+
-'<div class="section-card"><div class="sc-head"><h3>Crypto holdings</h3></div><div class="empty-state">No exchange or on-chain wallet balance verification is connected yet. Linked wallet addresses are not counted as assets until their balances can be independently verified.</div></div>'+
 '<div class="section-card" id="accrued-yields"><div class="sc-head"><h3>Accrued Daily Yields</h3></div><div class="muted">Loading daily yield history…</div></div>';
+drawPortfolio(allocationPositions);
 loadAccruedYields();
 }
-function drawPortfolio(pos){var c=$("#portfolio-canvas");if(!c||!pos.length)return;var ctx=c.getContext("2d"),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);var vals=pos.map(function(p){return Number(p.market_value)||0;}),max=Math.max.apply(null,vals)||1;var gap=18,bw=Math.max(18,(w-gap*(vals.length+1))/vals.length);ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--gold").trim()||"#D4AF37";vals.forEach(function(v,i){var bh=(h-38)*v/max,x=gap+i*(bw+gap);ctx.fillRect(x,h-26-bh,bw,bh);ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--text-dim").trim()||"#86EFAC";ctx.font="12px sans-serif";ctx.fillText(String(pos[i].symbol||pos[i].name||"Asset").slice(0,12),x,h-8);ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--gold").trim()||"#D4AF37";});}
+function drawPortfolio(pos){
+var c=$("#portfolio-canvas");if(!c)return;
+var ctx=c.getContext("2d"),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
+var rows=(Array.isArray(pos)?pos:[]).map(function(p){return {label:String(p.symbol||p.name||p.base_asset||"Asset"),value:Math.max(0,Number(p.current_market_value??p.market_value??p.value_usd??0)||0)};}).filter(function(x){return x.value>0;});
+if(!rows.length)return;
+var max=Math.max.apply(null,rows.map(function(x){return x.value;}))||1,gap=Math.max(12,Math.min(24,w/(rows.length*5))),bw=Math.max(12,(w-gap*(rows.length+1))/rows.length);
+var gold=getComputedStyle(document.documentElement).getPropertyValue("--gold").trim()||"#D4AF37",muted=getComputedStyle(document.documentElement).getPropertyValue("--text-dim").trim()||"#86EFAC";
+rows.forEach(function(row,i){var bh=Math.max(3,(h-44)*row.value/max),x=gap+i*(bw+gap),y=h-31-bh;ctx.fillStyle=gold;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x,y,bw,bh,5);else ctx.rect(x,y,bw,bh);ctx.fill();ctx.fillStyle=muted;ctx.font="12px sans-serif";ctx.textAlign="center";ctx.fillText(row.label.slice(0,12),x+bw/2,h-9);});
+}
 async function loadAccruedYields(){
 var host=$("#accrued-yields");if(!host)return;
 try{
