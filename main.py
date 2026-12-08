@@ -103,6 +103,33 @@ class Notification(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class StockPosition(Base):
+    __tablename__ = "stock_positions"
+    __table_args__ = (UniqueConstraint("user_id", "symbol", name="uq_stock_position_user_symbol"),)
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    symbol = Column(String(12), nullable=False)
+    company_name = Column(String(160), nullable=False)
+    quantity = Column(Numeric(24, 8), nullable=False, default=0)
+    average_price = Column(Numeric(18, 6), nullable=False, default=0)
+    last_price = Column(Numeric(18, 6), nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class StockTrade(Base):
+    __tablename__ = "stock_trades"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    symbol = Column(String(12), nullable=False, index=True)
+    company_name = Column(String(160), nullable=False)
+    action = Column(String(8), nullable=False)
+    usd_amount = Column(Numeric(18, 2), nullable=False)
+    shares = Column(Numeric(24, 8), nullable=False)
+    price = Column(Numeric(18, 6), nullable=False)
+    status = Column(String(24), nullable=False, default="completed")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class DepositSubmission(Base):
     __tablename__ = "deposit_submissions"
     __table_args__ = (UniqueConstraint("network", "txid", name="uq_deposit_network_txid"),)
@@ -382,6 +409,13 @@ class WithdrawalReviewInput(BaseModel):
 
 class WithdrawalCompleteInput(BaseModel):
     txid: str = Field(..., min_length=8, max_length=200)
+
+
+class StockTradeInput(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=12)
+    action: str = Field(..., min_length=3, max_length=4)
+    usd_amount: float = Field(..., gt=0, le=10000000)
+    shares: float = Field(..., gt=0, le=100000000)
 
 
 class DepositReviewInput(BaseModel):
@@ -707,6 +741,110 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
     }
 
 
+@app.post("/api/stocks/trade", status_code=201)
+async def submit_stock_trade(payload: StockTradeInput,
+                             user: dict = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    symbol = payload.symbol.strip().upper().split(":")[-1]
+    action = payload.action.strip().lower()
+    company_names = {
+        "TSLA": "Tesla, Inc.", "NVDA": "NVIDIA Corporation",
+        "AMZN": "Amazon.com, Inc.", "GOOGL": "Alphabet Inc.",
+        "META": "Meta Platforms, Inc."
+    }
+    if symbol not in _STOCK_QUOTE_SYMBOLS or symbol not in company_names:
+        raise HTTPException(status_code=400, detail="This stock is not supported for trading.")
+    if action not in ("buy", "sell"):
+        raise HTTPException(status_code=400, detail="Choose Buy or Sell.")
+    if not math.isfinite(payload.usd_amount) or payload.usd_amount <= 0:
+        raise HTTPException(status_code=400, detail="Enter a valid USD amount.")
+    if not math.isfinite(payload.shares) or payload.shares <= 0:
+        raise HTTPException(status_code=400, detail="The estimated share quantity is invalid.")
+
+    # Recheck the quote server-side; never trust a browser-supplied execution price.
+    try:
+        quote = await asyncio.to_thread(_fetch_yahoo_stock_quote, symbol)
+        execution_price = Decimal(str(quote["price"])).quantize(Decimal("0.000001"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="A current stock quote is unavailable. Please try again.")
+    amount = Decimal(str(payload.usd_amount)).quantize(Decimal("0.01"))
+    shares = (amount / execution_price).quantize(Decimal("0.00000001"))
+    if execution_price <= 0 or shares <= 0:
+        raise HTTPException(status_code=400, detail="The order amount is too small.")
+
+    try:
+        account = db.query(User).filter(User.id == user["id"]).with_for_update().first()
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        position = db.query(StockPosition).filter(
+            StockPosition.user_id == account.id,
+            StockPosition.symbol == symbol
+        ).with_for_update().first()
+
+        if action == "buy":
+            available = Decimal(str(account.balance or 0)).quantize(Decimal("0.01"))
+            if amount > available:
+                raise HTTPException(status_code=400, detail="Insufficient funds.")
+            account.balance = float((available - amount).quantize(Decimal("0.01")))
+            if position:
+                old_qty = Decimal(str(position.quantity or 0))
+                old_cost = old_qty * Decimal(str(position.average_price or 0))
+                new_qty = old_qty + shares
+                position.average_price = ((old_cost + amount) / new_qty).quantize(Decimal("0.000001"))
+                position.quantity = new_qty
+                position.last_price = execution_price
+            else:
+                position = StockPosition(
+                    user_id=account.id, symbol=symbol, company_name=company_names[symbol],
+                    quantity=shares, average_price=(amount / shares).quantize(Decimal("0.000001")),
+                    last_price=execution_price
+                )
+                db.add(position)
+        else:
+            if not position or Decimal(str(position.quantity or 0)) < shares:
+                raise HTTPException(status_code=400, detail="Insufficient shares available to sell.")
+            remaining = (Decimal(str(position.quantity)) - shares).quantize(Decimal("0.00000001"))
+            account.balance = float((Decimal(str(account.balance or 0)) + amount).quantize(Decimal("0.01")))
+            if remaining <= Decimal("0.00000000"):
+                db.delete(position)
+            else:
+                position.quantity = remaining
+                position.last_price = execution_price
+
+        trade = StockTrade(
+            user_id=account.id, symbol=symbol, company_name=company_names[symbol],
+            action=action, usd_amount=amount, shares=shares,
+            price=execution_price, status="completed"
+        )
+        db.add(trade)
+        create_notification(
+            db, account.id,
+            "Stock " + action.title() + " recorded",
+            action.title() + " order recorded for " + format(shares, ".8f") +
+            " shares of " + symbol + " at $" + format(execution_price, ".6f") +
+            " per share. Order value: $" + format(amount, ".2f") + ".",
+            "stock"
+        )
+        db.commit()
+        db.refresh(trade)
+        return {
+            "success": True,
+            "trade": {
+                "id": trade.id, "symbol": trade.symbol, "company_name": trade.company_name,
+                "action": trade.action, "usd_amount": float(trade.usd_amount),
+                "shares": float(trade.shares), "price": float(trade.price),
+                "status": trade.status, "created_at": trade.created_at.isoformat() if trade.created_at else None
+            },
+            "available_balance": float(account.balance or 0)
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not record this stock order.")
+
+
 @app.get("/api/notifications")
 def list_notifications(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = db.query(Notification).filter(
@@ -988,18 +1126,32 @@ def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(
         Decimal("0.00")
     )
     service_value = float(service_balance.quantize(Decimal("0.01")))
+    stock_rows = db.query(StockPosition).filter(
+        StockPosition.user_id == user["id"],
+        StockPosition.quantity > 0
+    ).order_by(StockPosition.symbol.asc()).all()
+    stock_positions = [{
+        "id": row.id, "symbol": row.symbol, "name": row.company_name,
+        "qty": float(row.quantity), "quantity": float(row.quantity),
+        "average_price": float(row.average_price), "price": float(row.last_price),
+        "market_value": round(float(row.quantity) * float(row.last_price), 2),
+        "unrealized_pl": round(float(row.quantity) * (float(row.last_price) - float(row.average_price)), 2)
+    } for row in stock_rows]
+    stock_value = sum((Decimal(str(item["market_value"])) for item in stock_positions), Decimal("0.00"))
+    stock_cost_basis = sum((Decimal(str(item["qty"])) * Decimal(str(item["average_price"])) for item in stock_positions), Decimal("0.00"))
     # No exchange/custody integration currently verifies crypto balances.
     verified_crypto_balance = 0.0
-    portfolio_value = round(account_balance + service_value + verified_crypto_balance, 2)
+    portfolio_value = round(account_balance + service_value + float(stock_value) + verified_crypto_balance, 2)
     return {
         "account": {
             "available_balance": round(account_balance, 2),
             "cash_balance": round(account_balance, 2),
             "service_balance": service_value,
             "verified_crypto_balance": verified_crypto_balance,
+            "stock_value": round(float(stock_value), 2),
             "portfolio_value": portfolio_value,
             "balance": round(account_balance, 2),
-            "cost_basis": None,
+            "cost_basis": round(float(stock_cost_basis), 2),
         },
         "service_plans": [{
             "id": plan.id,
@@ -1011,8 +1163,8 @@ def get_portfolio(user: dict = Depends(get_current_user), db: Session = Depends(
             "expires_at": plan.expires_at.isoformat(),
             "status": plan.status,
         } for plan in plans],
-        "positions": [],
-        "unrealized_pl": None,
+        "positions": stock_positions,
+        "unrealized_pl": round(sum(item["unrealized_pl"] for item in stock_positions), 2) if stock_positions else 0.0,
     }
 
 
@@ -1221,17 +1373,23 @@ def list_transactions(user: dict = Depends(get_current_user), db: Session = Depe
     rows = db.query(FundingRequest).filter(
         FundingRequest.user_id == user["id"]
     ).order_by(FundingRequest.created_at.desc()).all()
-    return [{
-        "id": row.id,
-        "type": "funding_request",
-        "kind": "funding_request",
-        "amount_usd": float(row.amount_usd),
-        "method": row.method,
-        "note": row.note,
-        "status": row.status,
-        "reference": "FUND-" + str(row.id),
+    funding_items = [{
+        "id": row.id, "type": "funding_request", "kind": "funding_request",
+        "amount_usd": float(row.amount_usd), "method": row.method, "note": row.note,
+        "status": row.status, "reference": "FUND-" + str(row.id),
         "created_at": row.created_at.isoformat() if row.created_at else None,
     } for row in rows]
+    stock_rows = db.query(StockTrade).filter(
+        StockTrade.user_id == user["id"]
+    ).order_by(StockTrade.created_at.desc(), StockTrade.id.desc()).limit(200).all()
+    stock_items = [{
+        "id": row.id, "type": "stock_" + row.action, "kind": "stock_" + row.action,
+        "amount_usd": float(row.usd_amount), "symbol": row.symbol, "shares": float(row.shares),
+        "price": float(row.price), "status": row.status,
+        "reference": "STOCK-" + str(row.id),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in stock_rows]
+    return sorted(funding_items + stock_items, key=lambda item: item.get("created_at") or "", reverse=True)
 
 
 # --- SERVICES / PLAN ALLOCATION ---
