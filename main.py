@@ -129,6 +129,32 @@ class StockTrade(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class CryptoPosition(Base):
+    __tablename__ = "user_crypto_holdings"
+    __table_args__ = (UniqueConstraint("user_id", "symbol", name="uq_user_crypto_holdings_user_symbol"),)
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    symbol = Column(String(12), nullable=False)
+    quantity = Column(Numeric(24, 8), nullable=False, default=0)
+    average_price = Column(Numeric(18, 6), nullable=False, default=0)
+    total_invested_usd = Column(Numeric(18, 2), nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CryptoTrade(Base):
+    __tablename__ = "crypto_trades"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    symbol = Column(String(12), nullable=False, index=True)
+    action = Column(String(8), nullable=False)
+    order_type = Column(String(12), nullable=False, default="market")
+    usd_amount = Column(Numeric(18, 2), nullable=False)
+    quantity = Column(Numeric(24, 8), nullable=False)
+    price = Column(Numeric(18, 6), nullable=False)
+    status = Column(String(24), nullable=False, default="completed")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class DepositSubmission(Base):
     __tablename__ = "deposit_submissions"
     __table_args__ = (UniqueConstraint("network", "txid", name="uq_deposit_network_txid"),)
@@ -438,6 +464,15 @@ class StockTradeInput(BaseModel):
     shares: float = Field(..., gt=0, le=100000000)
 
 
+class CryptoTradeInput(BaseModel):
+    symbol: str = Field(..., min_length=2, max_length=12)
+    action: str = Field(..., min_length=3, max_length=4)
+    amount: float = Field(..., gt=0, le=100000000)
+    price: float = Field(..., gt=0, le=1000000000)
+    total_usd: float = Field(..., gt=0, le=1000000000)
+    order_type: str = Field("market", min_length=5, max_length=5)
+
+
 class DepositReviewInput(BaseModel):
     action: str
     verified: bool = False
@@ -628,6 +663,62 @@ def login(user: UserLogin, request: Request, db: Session = Depends(get_db)):
         }
     }
 
+
+
+CRYPTO_ASSETS = {
+    "BTC": ("bitcoin", "Bitcoin"),
+    "ETH": ("ethereum", "Ethereum"),
+    "SOL": ("solana", "Solana"),
+    "BNB": ("binancecoin", "BNB"),
+    "XRP": ("ripple", "XRP"),
+    "ADA": ("cardano", "Cardano"),
+    "DOGE": ("dogecoin", "Dogecoin"),
+}
+_CRYPTO_QUOTE_CACHE = {}
+_CRYPTO_QUOTE_CACHE_AT = {}
+
+
+def _fetch_crypto_quote(symbol: str):
+    symbol = symbol.strip().upper()
+    asset = CRYPTO_ASSETS.get(symbol)
+    if not asset:
+        raise ValueError("Unsupported cryptocurrency")
+    now = datetime.now(timezone.utc)
+    cached = _CRYPTO_QUOTE_CACHE.get(symbol)
+    cached_at = _CRYPTO_QUOTE_CACHE_AT.get(symbol)
+    if cached and cached_at and (now - cached_at).total_seconds() < 15:
+        return cached
+    coin_id, name = asset
+    url = "https://api.coingecko.com/api/v3/simple/price?ids=" + coin_id + "&vs_currencies=usd"
+    request = URLRequest(url, headers={"Accept": "application/json", "User-Agent": "FargoCapitol/1.0"})
+    with urlopen(request, timeout=8) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    price = float((payload.get(coin_id) or {}).get("usd") or 0)
+    if not math.isfinite(price) or price <= 0:
+        raise ValueError("Crypto quote is unavailable")
+    quote = {"symbol": symbol, "name": name, "price": price, "currency": "USD", "source": "CoinGecko"}
+    _CRYPTO_QUOTE_CACHE[symbol] = quote
+    _CRYPTO_QUOTE_CACHE_AT[symbol] = now
+    return quote
+
+
+@app.get("/api/market/crypto")
+async def get_crypto_market_quotes(symbols: str = "BTC,ETH,SOL,BNB,XRP,ADA,DOGE"):
+    requested = []
+    for raw in symbols.split(","):
+        symbol = raw.strip().upper()
+        if symbol in CRYPTO_ASSETS and symbol not in requested:
+            requested.append(symbol)
+    if not requested:
+        raise HTTPException(status_code=400, detail="No supported cryptocurrency symbols were requested.")
+    results = await asyncio.gather(
+        *[asyncio.to_thread(_fetch_crypto_quote, symbol) for symbol in requested],
+        return_exceptions=True
+    )
+    quotes = {}
+    for symbol, result in zip(requested, results):
+        quotes[symbol] = result if not isinstance(result, Exception) else {"error": "Quote temporarily unavailable"}
+    return {"source": "CoinGecko", "updated_at": datetime.now(timezone.utc).isoformat(), "quotes": quotes}
 
 
 # --- PUBLIC MARKET DATA API ---
@@ -880,6 +971,118 @@ async def submit_stock_trade(payload: StockTradeInput,
     except Exception:
         db.rollback()
         raise HTTPException(status_code=500, detail="Could not record this stock order.")
+
+
+
+@app.post("/api/crypto/trade", status_code=201)
+async def submit_crypto_trade(payload: CryptoTradeInput,
+                              user: dict = Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    symbol = payload.symbol.strip().upper().split(":")[-1]
+    action = payload.action.strip().lower()
+    order_type = payload.order_type.strip().lower()
+    if symbol not in CRYPTO_ASSETS:
+        raise HTTPException(status_code=400, detail="This cryptocurrency is not supported for trading.")
+    if action not in ("buy", "sell"):
+        raise HTTPException(status_code=400, detail="Choose Buy or Sell.")
+    if order_type not in ("market", "limit"):
+        raise HTTPException(status_code=400, detail="Choose Market or Limit.")
+    if not all(math.isfinite(value) and value > 0 for value in (payload.amount, payload.price, payload.total_usd)):
+        raise HTTPException(status_code=400, detail="Enter a valid amount, price and total.")
+
+    try:
+        quote = await asyncio.to_thread(_fetch_crypto_quote, symbol)
+        market_price = Decimal(str(quote["price"]))
+    except Exception:
+        raise HTTPException(status_code=503, detail="A current cryptocurrency quote is unavailable. Please try again.")
+    requested_price = Decimal(str(payload.price))
+    if order_type == "limit":
+        if action == "buy" and market_price > requested_price:
+            raise HTTPException(status_code=409, detail="Limit buy was not filled: the current market price is above your limit.")
+        if action == "sell" and market_price < requested_price:
+            raise HTTPException(status_code=409, detail="Limit sell was not filled: the current market price is below your limit.")
+    execution_price = market_price.quantize(Decimal("0.000001"))
+    quantity = Decimal(str(payload.amount)).quantize(Decimal("0.00000001"))
+    total = (quantity * execution_price).quantize(Decimal("0.01"))
+    if quantity <= 0 or total <= 0:
+        raise HTTPException(status_code=400, detail="The order amount is too small.")
+
+    try:
+        account = db.query(User).filter(User.id == user["id"]).with_for_update().first()
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        position = db.query(CryptoPosition).filter(
+            CryptoPosition.user_id == account.id,
+            CryptoPosition.symbol == symbol
+        ).with_for_update().first()
+
+        if action == "buy":
+            available = Decimal(str(account.balance or 0)).quantize(Decimal("0.01"))
+            if total > available:
+                raise HTTPException(status_code=400, detail="Insufficient USD balance.")
+            account.balance = float((available - total).quantize(Decimal("0.01")))
+            if position:
+                old_quantity = Decimal(str(position.quantity or 0))
+                old_invested = Decimal(str(position.total_invested_usd or 0))
+                new_quantity = old_quantity + quantity
+                new_invested = (old_invested + total).quantize(Decimal("0.01"))
+                position.quantity = new_quantity
+                position.total_invested_usd = new_invested
+                position.average_price = (new_invested / new_quantity).quantize(Decimal("0.000001"))
+            else:
+                position = CryptoPosition(
+                    user_id=account.id, symbol=symbol, quantity=quantity,
+                    average_price=(total / quantity).quantize(Decimal("0.000001")),
+                    total_invested_usd=total
+                )
+                db.add(position)
+        else:
+            if not position or Decimal(str(position.quantity or 0)) < quantity:
+                raise HTTPException(status_code=400, detail="Insufficient " + symbol + " available to sell.")
+            old_quantity = Decimal(str(position.quantity or 0))
+            old_invested = Decimal(str(position.total_invested_usd or 0))
+            remaining = (old_quantity - quantity).quantize(Decimal("0.00000001"))
+            released_cost = (old_invested * quantity / old_quantity).quantize(Decimal("0.01"))
+            account.balance = float((Decimal(str(account.balance or 0)) + total).quantize(Decimal("0.01")))
+            if remaining <= Decimal("0.00000000"):
+                db.delete(position)
+            else:
+                position.quantity = remaining
+                position.total_invested_usd = max(Decimal("0.00"), old_invested - released_cost)
+                position.average_price = (position.total_invested_usd / remaining).quantize(Decimal("0.000001"))
+
+        trade = CryptoTrade(
+            user_id=account.id, symbol=symbol, action=action, order_type=order_type,
+            usd_amount=total, quantity=quantity, price=execution_price, status="completed"
+        )
+        db.add(trade)
+        create_notification(
+            db, account.id,
+            "Crypto " + action.title() + " completed",
+            action.title() + " order recorded for " + format(quantity, ".8f") +
+            " " + symbol + " at $" + format(execution_price, ".6f") +
+            ". Order value: $" + format(total, ".2f") + ".",
+            "crypto"
+        )
+        db.commit()
+        db.refresh(trade)
+        return {
+            "success": True,
+            "trade": {
+                "id": trade.id, "symbol": trade.symbol, "action": trade.action,
+                "order_type": trade.order_type, "amount": float(trade.quantity),
+                "total_usd": float(trade.usd_amount), "price": float(trade.price),
+                "status": trade.status,
+                "created_at": trade.created_at.isoformat() if trade.created_at else None
+            },
+            "available_balance": float(account.balance or 0)
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not record this cryptocurrency order.")
 
 
 @app.get("/api/notifications")
@@ -1214,6 +1417,40 @@ async def get_portfolio(user: dict = Depends(get_current_user), db: Session = De
             "quote_status": "live" if is_live else "last_known_cost_basis",
         })
 
+    crypto_rows = db.query(CryptoPosition).filter(
+        CryptoPosition.user_id == user["id"],
+        CryptoPosition.quantity > 0
+    ).order_by(CryptoPosition.symbol.asc()).all()
+    crypto_positions = []
+    crypto_quote_map = {}
+    if crypto_rows:
+        crypto_results = await asyncio.gather(
+            *[asyncio.to_thread(_fetch_crypto_quote, row.symbol) for row in crypto_rows],
+            return_exceptions=True
+        )
+        for row, result in zip(crypto_rows, crypto_results):
+            if not isinstance(result, Exception):
+                crypto_quote_map[row.symbol] = result.get("price")
+
+    for row in crypto_rows:
+        quantity = Decimal(str(row.quantity or 0))
+        average_price = Decimal(str(row.average_price or 0))
+        live_price = crypto_quote_map.get(row.symbol)
+        is_live = live_price is not None and math.isfinite(float(live_price)) and float(live_price) > 0
+        current_price = Decimal(str(live_price)) if is_live else average_price
+        market_value = (quantity * current_price).quantize(Decimal("0.01"))
+        invested = Decimal(str(row.total_invested_usd or 0)).quantize(Decimal("0.01"))
+        crypto_positions.append({
+            "id": row.id, "symbol": row.symbol, "name": CRYPTO_ASSETS.get(row.symbol, (None, row.symbol))[1],
+            "quantity": float(quantity), "qty": float(quantity),
+            "average_price": float(average_price), "average_buy_price": float(average_price),
+            "total_invested_usd": float(invested), "current_price": float(current_price),
+            "price": float(current_price), "current_price_is_live": bool(is_live),
+            "current_market_value": float(market_value), "market_value": float(market_value),
+            "unrealized_pl": float((market_value - invested).quantize(Decimal("0.01"))),
+            "quote_status": "live" if is_live else "last_known_cost_basis",
+        })
+
     stock_value = sum(
         (Decimal(str(item["current_market_value"])) for item in stock_positions),
         Decimal("0.00")
@@ -1222,13 +1459,19 @@ async def get_portfolio(user: dict = Depends(get_current_user), db: Session = De
         (Decimal(str(item["total_invested_usd"])) for item in stock_positions),
         Decimal("0.00")
     )
-    # Crypto remains included only when a separately verified balance is available.
-    verified_crypto_balance = 0.0
+    verified_crypto_balance = sum(
+        (Decimal(str(item["current_market_value"])) for item in crypto_positions),
+        Decimal("0.00")
+    )
+    crypto_cost_basis = sum(
+        (Decimal(str(item["total_invested_usd"])) for item in crypto_positions),
+        Decimal("0.00")
+    )
     portfolio_value = round(
-        account_balance + service_value + float(stock_value) + verified_crypto_balance, 2
+        account_balance + service_value + float(stock_value) + float(verified_crypto_balance), 2
     )
     total_unrealized_pl = round(
-        sum(item["unrealized_pl"] for item in stock_positions), 2
+        sum(item["unrealized_pl"] for item in stock_positions + crypto_positions), 2
     )
     return {
         "account": {
@@ -1240,7 +1483,7 @@ async def get_portfolio(user: dict = Depends(get_current_user), db: Session = De
             "current_market_value": round(float(stock_value), 2),
             "portfolio_value": portfolio_value,
             "balance": round(account_balance, 2),
-            "cost_basis": round(float(stock_cost_basis), 2),
+            "cost_basis": round(float(stock_cost_basis + crypto_cost_basis), 2),
         },
         "service_plans": [{
             "id": plan.id,
@@ -1254,7 +1497,7 @@ async def get_portfolio(user: dict = Depends(get_current_user), db: Session = De
         } for plan in plans],
         "positions": stock_positions,
         "stock_holdings": stock_positions,
-        "crypto_positions": [],
+        "crypto_positions": crypto_positions,
         "unrealized_pl": total_unrealized_pl,
     }
 
@@ -1482,7 +1725,19 @@ def list_transactions(user: dict = Depends(get_current_user), db: Session = Depe
         "reference": "STOCK-" + str(row.id),
         "created_at": row.created_at.isoformat() if row.created_at else None,
     } for row in stock_rows]
-    return sorted(funding_items + stock_items, key=lambda item: item.get("created_at") or "", reverse=True)
+    crypto_rows = db.query(CryptoTrade).filter(
+        CryptoTrade.user_id == user["id"]
+    ).order_by(CryptoTrade.created_at.desc(), CryptoTrade.id.desc()).limit(200).all()
+    crypto_items = [{
+        "id": row.id,
+        "type": "Crypto " + ("Purchase" if row.action == "buy" else "Sale"),
+        "kind": "crypto_" + row.action,
+        "amount_usd": float(row.usd_amount), "symbol": row.symbol,
+        "quantity": float(row.quantity), "price": float(row.price),
+        "status": row.status, "reference": "CRYPTO-" + str(row.id),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in crypto_rows]
+    return sorted(funding_items + stock_items + crypto_items, key=lambda item: item.get("created_at") or "", reverse=True)
 
 
 # --- SERVICES / PLAN ALLOCATION ---
