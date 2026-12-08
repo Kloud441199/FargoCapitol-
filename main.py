@@ -694,13 +694,17 @@ async def get_stock_market_quotes(symbols: str = "TSLA,NVDA,AMZN,GOOGL,META"):
         _STOCK_QUOTE_CACHE_AT is not None
         and (now - _STOCK_QUOTE_CACHE_AT).total_seconds() < _STOCK_QUOTE_CACHE_TTL_SECONDS
     )
-    if not cache_is_fresh:
+    # A fresh global cache timestamp must not suppress fetching a newly requested ticker.
+    tickers_to_fetch = requested if not cache_is_fresh else [
+        ticker for ticker in requested if ticker not in _STOCK_QUOTE_CACHE
+    ]
+    if tickers_to_fetch:
         results = await asyncio.gather(
-            *[asyncio.to_thread(_fetch_yahoo_stock_quote, ticker) for ticker in requested],
+            *[asyncio.to_thread(_fetch_yahoo_stock_quote, ticker) for ticker in tickers_to_fetch],
             return_exceptions=True,
         )
         refreshed = {}
-        for ticker, result in zip(requested, results):
+        for ticker, result in zip(tickers_to_fetch, results):
             if isinstance(result, Exception):
                 refreshed[ticker] = {"error": "Quote temporarily unavailable"}
             else:
