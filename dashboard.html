@@ -996,7 +996,30 @@ function selectStockForChart(symbol){
  var label=$("#stock-active-symbol");if(label)label.textContent=symbol;
  mountStockAdvancedChart(symbol);
 }
-var stockTradeState={symbol:"",company:"",price:0,action:"buy",busy:false};
+function ensureStockChartModal(){
+ if($("#portfolio-stock-chart-backdrop"))return;
+ var style=document.createElement("style");
+ style.id="portfolio-stock-chart-styles";
+ style.textContent="#portfolio-stock-chart-backdrop{position:fixed;inset:0;z-index:10060;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(2,8,18,.82);backdrop-filter:blur(7px)}#portfolio-stock-chart-backdrop.open{display:flex}#portfolio-stock-chart-backdrop .portfolio-stock-chart-modal{width:min(1100px,100%);height:min(760px,calc(100dvh - 28px));background:var(--panel,#111c2b);color:var(--text,#eef4fb);border:1px solid var(--border);border-radius:16px;display:flex;flex-direction:column;overflow:hidden}#portfolio-stock-chart-backdrop .portfolio-stock-chart-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)}#portfolio-stock-chart-backdrop .portfolio-stock-chart-head strong{font-size:15px}#portfolio-stock-chart-backdrop .portfolio-stock-chart-close{border:1px solid var(--border);background:transparent;color:var(--text);border-radius:9px;width:36px;height:36px;font-size:21px}#portfolio-stock-chart-frame{flex:1;min-height:0;width:100%}@media(max-width:600px){#portfolio-stock-chart-backdrop{padding:0}#portfolio-stock-chart-backdrop .portfolio-stock-chart-modal{height:100dvh;border-radius:0;width:100%}}";
+ document.head.appendChild(style);
+ var modal=document.createElement("div");modal.id="portfolio-stock-chart-backdrop";
+ modal.innerHTML='<div class="portfolio-stock-chart-modal" role="dialog" aria-modal="true" aria-labelledby="portfolio-stock-chart-title"><div class="portfolio-stock-chart-head"><strong id="portfolio-stock-chart-title">Stock chart</strong><button type="button" class="portfolio-stock-chart-close" data-portfolio-stock-chart-close aria-label="Close chart">×</button></div><div id="portfolio-stock-chart-frame"></div></div>';
+ document.body.appendChild(modal);
+}
+function openPortfolioStockChart(symbol){
+ var ticker=String(symbol||"").toUpperCase().split(":").pop();
+ if(!["TSLA","NVDA","AMZN","GOOGL","META","AAPL","MSFT","SPY"].includes(ticker))return;
+ ensureStockChartModal();
+ var modal=$("#portfolio-stock-chart-backdrop");modal.classList.add("open");
+ $("#portfolio-stock-chart-title").textContent=ticker+" · Advanced Chart";
+ mountStockTVWidget("portfolio-stock-chart-frame","embed-widget-advanced-chart.js",{
+  autosize:true,symbol:"NASDAQ:"+ticker,interval:"D",timezone:"Etc/UTC",style:"1",
+  allow_symbol_change:true,calendar:false,details:true,hotlist:true,
+  hide_side_toolbar:false,save_image:false,support_host:"https://www.tradingview.com"
+ });
+}
+function closePortfolioStockChart(){var modal=$("#portfolio-stock-chart-backdrop");if(modal)modal.classList.remove("open");}
+\nvar stockTradeState={symbol:"",company:"",price:0,action:"buy",busy:false};
 function ensureStockTradeModal(){
  if($("#trade-modal-backdrop"))return;
  var style=document.createElement("style");
@@ -1050,12 +1073,14 @@ function stockPriceFromCell(symbol){
  var value=Number(String(cell.textContent||"").replace(/[^0-9.]/g,""));
  return Number.isFinite(value)&&value>0?value:0;
 }
-async function openStockTradeModal(symbol){
+async function openStockTradeModal(symbol,options){
+ options=options||{};
  ensureStockTradeModal();
  var ticker=String(symbol||"").split(":").pop().toUpperCase();
  var stock=stockMarketSymbols.find(function(item){return item.symbol.split(":").pop()===ticker;});
  if(!stock||!["TSLA","NVDA","AMZN","GOOGL","META"].includes(ticker)){toast("This stock is not available for trading.");return;}
- var price=stockPriceFromCell(ticker);
+ var portfolioPosition=(state.portfolio&&state.portfolio.positions||[]).find(function(item){return String(item.symbol||"").toUpperCase()===ticker;});
+ var price=Number(options.price||portfolioPosition&&(portfolioPosition.current_price||portfolioPosition.price)||stockPriceFromCell(ticker)||0);
  if(!price){
   try{
    var quotePayload=await fetch("/api/market/stocks?symbols="+encodeURIComponent(ticker),{headers:{Accept:"application/json"},cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("Quote unavailable");return response.json();});
@@ -1063,27 +1088,39 @@ async function openStockTradeModal(symbol){
   }catch(error){price=0;}
  }
  if(!Number.isFinite(price)||price<=0){toast("Current live price is unavailable. Try again shortly.");return;}
- stockTradeState={symbol:ticker,company:stock.name,price:price,action:"buy",busy:false};
- $("#trade-modal-title").textContent="Trade "+ticker;
+ var action=options.action==="sell"?"sell":"buy";
+ var maxShares=Number(options.maxShares||portfolioPosition&&(portfolioPosition.shares_owned??portfolioPosition.qty??portfolioPosition.quantity)||0);
+ stockTradeState={symbol:ticker,company:stock.name,price:price,action:action,busy:false,lockedAction:!!options.lockedAction,maxShares:maxShares};
+ $("#trade-modal-title").textContent=(action==="sell"?"Sell ":"Trade ")+ticker;
  $("#trade-modal-symbol").textContent=ticker;
  $("#trade-modal-company").textContent=stock.name;
  $("#trade-modal-price").textContent="$"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  $("#trade-modal-balance").textContent=money(rawBalance());
  $("#trade-usd-amount").value="";
+ $("#trade-usd-amount").max=action==="sell"&&maxShares>0?String(maxShares):"";
+ $("#trade-usd-amount").min="0.00000001";
+ $("#trade-usd-amount").step=action==="sell"?"0.00000001":"0.01";
+ $("#trade-usd-amount").placeholder=action==="sell"?"Enter shares to sell":"Enter amount in USD";
+ var amountLabel=$('label[for="trade-usd-amount"]');
+ if(amountLabel)amountLabel.textContent=action==="sell"?"Shares to sell (max "+maxShares.toFixed(8)+")":"Amount (USD)";
  $("#trade-estimated-shares").value="—";
  $("#trade-modal-error").textContent="";
- $("#trade-confirm-button").textContent="Confirm Buy";
- $("#trade-confirm-button").classList.remove("sell");
+ $("#trade-confirm-button").textContent=action==="sell"?"Confirm Sell":"Confirm Buy";
+ $("#trade-confirm-button").classList.toggle("sell",action==="sell");
  $("#trade-confirm-button").disabled=false;
- document.querySelectorAll("[data-stock-trade-action]").forEach(function(button){button.classList.toggle("active",button.dataset.stockTradeAction==="buy");});
+ document.querySelectorAll("[data-stock-trade-action]").forEach(function(button){
+  button.classList.toggle("active",button.dataset.stockTradeAction===action);
+  button.disabled=!!options.lockedAction&&button.dataset.stockTradeAction!==action;
+ });
  $("#trade-modal-backdrop").classList.add("open");
  setTimeout(function(){var input=$("#trade-usd-amount");if(input)input.focus();},30);
 }
 function updateStockTradeEstimate(){
  var amountInput=$("#trade-usd-amount"),sharesInput=$("#trade-estimated-shares");
  if(!amountInput||!sharesInput)return;
- var amount=Number(amountInput.value),price=Number(stockTradeState.price||0);
- sharesInput.value=Number.isFinite(amount)&&amount>0&&price>0?(amount/price).toFixed(8):"—";
+ var entered=Number(amountInput.value),price=Number(stockTradeState.price||0);
+ if(!Number.isFinite(entered)||entered<=0||price<=0){sharesInput.value="—";return;}
+ sharesInput.value=(stockTradeState.action==="sell"?entered:entered/price).toFixed(8);
 }
 function closeStockTradeModal(){
  var modal=$("#trade-modal-backdrop");if(modal)modal.classList.remove("open");
@@ -1092,20 +1129,21 @@ async function confirmStockTrade(){
  if(stockTradeState.busy)return;
  var error=$("#trade-modal-error"),button=$("#trade-confirm-button");
  if(error)error.textContent="";
- var amount=Number($("#trade-usd-amount").value);
- var shares=Number($("#trade-estimated-shares").value);
- if(!Number.isFinite(amount)||amount<=0){if(error)error.textContent="Enter a valid amount in USD.";return;}
- if(!Number.isFinite(shares)||shares<=0){if(error)error.textContent="Enter a valid trade amount.";return;}
+ var entered=Number($("#trade-usd-amount").value),price=Number(stockTradeState.price||0);
+ var shares=stockTradeState.action==="sell"?entered:(price>0?entered/price:0);
+ var amount=stockTradeState.action==="sell"?shares*price:entered;
+ if(!Number.isFinite(entered)||entered<=0||!Number.isFinite(shares)||shares<=0){if(error)error.textContent=stockTradeState.action==="sell"?"Enter a valid share quantity.":"Enter a valid amount in USD.";return;}
+ if(stockTradeState.action==="sell"&&stockTradeState.maxShares>0&&shares>stockTradeState.maxShares+1e-8){if(error)error.textContent="You cannot sell more shares than you own.";return;}
  if(stockTradeState.action==="buy"&&amount>rawBalance()){if(error)error.textContent="Insufficient funds.";return;}
  if(stockTradeState.action==="sell"){
   var holding=(state.portfolio&&state.portfolio.positions||[]).find(function(position){return String(position.symbol||"").toUpperCase()===stockTradeState.symbol;});
-  var owned=Number(holding&&(holding.qty??holding.quantity)||0);
+  var owned=Number(holding&&(holding.shares_owned??holding.qty??holding.quantity)||0);
   if(!holding||shares>owned+1e-8){if(error)error.textContent="Insufficient shares available to sell.";return;}
  }
  stockTradeState.busy=true;
  if(button){button.disabled=true;button.textContent="Processing…";}
  try{
-  var result=await req("/stocks/trade",{method:"POST",body:JSON.stringify({
+  await req("/stocks/trade",{method:"POST",body:JSON.stringify({
    symbol:stockTradeState.symbol,action:stockTradeState.action,usd_amount:amount,shares:shares
   })});
   closeStockTradeModal();
