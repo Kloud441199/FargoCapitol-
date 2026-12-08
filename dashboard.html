@@ -1205,8 +1205,8 @@ async function confirmStockTrade(){
  }
 }
 function handleStockMarketClick(event){
- var cryptoTrade=event.target.closest("[data-crypto-trade]");if(cryptoTrade){event.stopPropagation();openCryptoTradeModal(cryptoTrade.dataset.cryptoTrade);return;}
- var cryptoChart=event.target.closest("[data-crypto-chart]");if(cryptoChart){event.stopPropagation();var symbol=cryptoChart.dataset.cryptoChart,selector=$("#crypto-symbol");if(selector)selector.value=symbol;mountCryptoAdvancedChart(symbol);var host=$("#crypto-advanced-chart");if(host)host.scrollIntoView({behavior:"smooth",block:"start"});return;}
+ var orderAction=event.target.closest("[data-crypto-order-action]");if(orderAction){event.stopPropagation();cryptoOrderState.action=orderAction.dataset.cryptoOrderAction;var orderSlider=$("#crypto-order-slider");if(orderSlider)orderSlider.value="0";updateCryptoOrderPanel();return;}var orderType=event.target.closest("[data-crypto-order-type]");if(orderType){event.stopPropagation();cryptoOrderState.orderType=orderType.dataset.cryptoOrderType;var priceField=$("#crypto-order-price");if(priceField&&cryptoOrderState.orderType==="market"){var marketQuote=cryptoMarketQuotes[cryptoOrderState.symbol];priceField.value=marketQuote?String(marketQuote.price):"";}updateCryptoOrderPanel();return;}if(event.target.closest("#crypto-order-submit")){event.stopPropagation();submitCryptoOrder();return;}var cryptoTrade=event.target.closest("[data-crypto-trade]");if(cryptoTrade){event.stopPropagation();selectCryptoOrderSymbol(cryptoTrade.dataset.cryptoTrade);var cryptoOrder=$("#crypto-order-amount");if(cryptoOrder)cryptoOrder.focus();return;}
+ var cryptoChart=event.target.closest("[data-crypto-chart]");if(cryptoChart){event.stopPropagation();var symbol=cryptoChart.dataset.cryptoChart,asset=cryptoMarketAssets.find(function(item){return item.tv===symbol;});if(asset)selectCryptoOrderSymbol(asset.symbol);else mountCryptoAdvancedChart(symbol);var host=$("#crypto-advanced-chart");if(host)host.scrollIntoView({behavior:"smooth",block:"start"});return;}
  var closeChart=event.target.closest("[data-portfolio-stock-chart-close]");
  if(closeChart){event.stopPropagation();closePortfolioStockChart();return;}
  if(event.target.id==="portfolio-stock-chart-backdrop"){closePortfolioStockChart();return;}
@@ -1247,7 +1247,8 @@ function handleStockMarketClick(event){
  if(chart){event.stopPropagation();selectStockForChart(chart.dataset.stockChart);var target=$("#stock-advanced-chart");if(target)target.scrollIntoView({behavior:"smooth",block:"start"});return;}
 }
 document.addEventListener("input",function(event){if(event.target&&event.target.id==="trade-usd-amount")updateStockTradeEstimate();});
-document.addEventListener("change",function(event){if(event.target&&event.target.id==="crypto-symbol")mountCryptoAdvancedChart(event.target.value);});
+document.addEventListener("input",function(event){if(event.target&&event.target.id==="crypto-order-amount")updateCryptoOrderSummary();if(event.target&&event.target.id==="crypto-order-price")updateCryptoOrderSummary();if(event.target&&event.target.id==="crypto-order-slider")applyCryptoOrderSlider();});
+document.addEventListener("change",function(event){if(event.target&&event.target.id==="crypto-symbol"){var selected=cryptoMarketAssets.find(function(asset){return asset.tv===event.target.value;});if(selected)selectCryptoOrderSymbol(selected.symbol);else mountCryptoAdvancedChart(event.target.value);}});
 document.addEventListener("keydown",function(event){
  if(event.key!=="Escape")return;
  if($("#trade-modal-backdrop")&&$("#trade-modal-backdrop").classList.contains("open"))closeStockTradeModal();
@@ -1256,10 +1257,115 @@ document.addEventListener("keydown",function(event){
 
 var cryptoMarketAssets=[{symbol:"BTC",name:"Bitcoin",id:"bitcoin",tv:"BINANCE:BTCUSDT"},{symbol:"ETH",name:"Ethereum",id:"ethereum",tv:"BINANCE:ETHUSDT"},{symbol:"SOL",name:"Solana",id:"solana",tv:"BINANCE:SOLUSDT"},{symbol:"BNB",name:"BNB",id:"binancecoin",tv:"BINANCE:BNBUSDT"},{symbol:"XRP",name:"XRP",id:"ripple",tv:"BINANCE:XRPUSDT"},{symbol:"ADA",name:"Cardano",id:"cardano",tv:"BINANCE:ADAUSDT"},{symbol:"DOGE",name:"Dogecoin",id:"dogecoin",tv:"BINANCE:DOGEUSDT"}];
 var cryptoMarketQuotes={},cryptoMarketUpdatedAt=0,cryptoMarketLoading=false,activeCryptoSymbol="BINANCE:BTCUSDT";
+var cryptoOrderState={symbol:"BTC",action:"buy",orderType:"market",busy:false};
+function cryptoPriceText(value){var n=Number(value);if(!Number.isFinite(n)||n<=0)return "—";return "$"+n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:n>=100?2:n>=1?4:8});}
+function cryptoHoldingQuantity(symbol){var rows=state.portfolio&&Array.isArray(state.portfolio.crypto_positions)?state.portfolio.crypto_positions:[];var row=rows.find(function(item){return String(item.symbol||"").toUpperCase()===String(symbol||"").toUpperCase();});return Number(row&&(row.quantity??row.qty)||0);}
+function cryptoOrderBookHTML(){var quote=cryptoMarketQuotes[cryptoOrderState.symbol],price=Number(quote&&quote.price||0);if(!price)return '<div class="crypto-book-empty">Order book preview will appear when a market quote is available.</div>';var asks="",bids="";for(var i=5;i>=1;i--){var ask=price*(1+i*0.00045),askDepth=24+i*13;asks+='<div class="crypto-book-row ask"><span>'+cryptoPriceText(ask)+'</span><span>'+(0.12+i*0.037).toFixed(4)+'</span><i style="width:'+askDepth+'%"></i></div>';}for(var j=1;j<=5;j++){var bid=price*(1-j*0.00045),bidDepth=25+j*13;bids+='<div class="crypto-book-row bid"><span>'+cryptoPriceText(bid)+'</span><span>'+(0.15+j*0.041).toFixed(4)+'</span><i style="width:'+bidDepth+'%"></i></div>';}return '<div class="crypto-book-head"><span>Price (USD)</span><span>Amount ('+cryptoOrderState.symbol+')</span></div><div class="crypto-book-asks">'+asks+'</div><div class="crypto-book-mid">'+cryptoPriceText(price)+' <small>Market reference</small></div><div class="crypto-book-bids">'+bids+'</div>';}
 function renderCrypto(){
 var rows=cryptoMarketAssets.map(function(a){return '<tr><td><strong>'+a.symbol+'</strong><div class="muted">'+a.name+'</div></td><td class="mono" data-crypto-price="'+a.symbol+'">Loading…</td><td class="mono" data-crypto-change="'+a.symbol+'">—</td><td><button type="button" class="btn" data-crypto-chart="'+a.tv+'">Chart</button></td><td><button type="button" class="btn btn-solid" data-crypto-trade="'+a.symbol+'">Trade</button></td></tr>';});
-$("#page-crypto").innerHTML='<style>#page-crypto{min-width:0}#page-crypto .crypto-ticker{height:55px;overflow:hidden;padding:0}#page-crypto .crypto-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(310px,1fr);gap:18px;align-items:start}#page-crypto .crypto-chart-frame{height:560px;min-height:420px;overflow:hidden;border-radius:11px}#page-crypto .crypto-side{min-width:0}#page-crypto .crypto-side .data-table{min-width:570px}#page-crypto .crypto-market-table{overflow-x:auto}#page-crypto .crypto-market-table .btn{padding:7px 9px;font-size:11px;white-space:nowrap}@media(max-width:1050px){#page-crypto .crypto-layout{grid-template-columns:minmax(0,1fr)}#page-crypto .crypto-chart-frame{height:480px}}@media(max-width:650px){#page-crypto .crypto-chart-frame{height:360px;min-height:320px}#page-crypto .crypto-ticker{height:48px}#page-crypto .section-card{padding:12px}#page-crypto .crypto-layout{gap:12px}}</style>'+pageHeading("Crypto markets","Live digital asset prices, market charts and trading tools")+'<div class="section-card crypto-ticker"><div id="crypto-ticker-tape" style="height:100%"></div></div><div class="crypto-layout"><div class="section-card"><div class="sc-head"><h3>Advanced crypto chart</h3><select id="crypto-symbol" aria-label="Select cryptocurrency">'+cryptoMarketAssets.map(function(a){return '<option value="'+a.tv+'">'+a.symbol+' · '+a.name+'</option>';}).join("")+'</select></div><div id="crypto-advanced-chart" class="crypto-chart-frame"></div><p class="muted">Live chart supplied by TradingView.</p></div><aside class="section-card crypto-side"><div class="sc-head"><h3>Top Cryptocurrencies</h3><span class="muted" id="crypto-price-status">Live market data</span></div><div class="crypto-market-table">'+table(["Asset","Price","24h Change","Chart","Action"],rows,"Market list unavailable.")+'</div></aside></div>';
-mountStockTVWidget("crypto-ticker-tape","embed-widget-ticker-tape.js",{symbols:cryptoMarketAssets.slice(0,5).map(function(a){return {proName:a.tv,title:a.name};}),showSymbolLogo:true,displayMode:"adaptive"});mountCryptoAdvancedChart(activeCryptoSymbol);refreshCryptoMarketPrices();
+$("#page-crypto").innerHTML='<style>'+
+'#page-crypto{min-width:0}#page-crypto .crypto-ticker{height:55px;overflow:hidden;padding:0}'+
+'#page-crypto .crypto-layout{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(300px,1fr);gap:16px;align-items:start}'+
+'#page-crypto .crypto-main,#page-crypto .crypto-side{min-width:0;display:grid;gap:14px}#page-crypto .crypto-chart-frame{height:520px;min-height:420px;overflow:hidden;border-radius:10px}'+
+'#page-crypto .crypto-market-table{overflow-x:auto}#page-crypto .crypto-market-table .data-table{min-width:560px}#page-crypto .crypto-market-table .btn{padding:7px 9px;font-size:11px;white-space:nowrap}'+
+'#page-crypto .crypto-book{padding:14px!important}#page-crypto .crypto-book-head,#page-crypto .crypto-book-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;font-variant-numeric:tabular-nums}'+
+'#page-crypto .crypto-book-head{color:var(--muted);padding:0 0 8px;border-bottom:1px solid var(--line)}#page-crypto .crypto-book-row{position:relative;overflow:hidden;padding:5px 0}#page-crypto .crypto-book-row span{position:relative;z-index:1}#page-crypto .crypto-book-row span:last-of-type{text-align:right;color:var(--text)}#page-crypto .crypto-book-row i{position:absolute;right:0;top:0;bottom:0;opacity:.13;border-radius:3px}'+
+'#page-crypto .crypto-book-row.ask{color:#ef626b}#page-crypto .crypto-book-row.ask i{background:#ef4444}#page-crypto .crypto-book-row.bid{color:#20b889}#page-crypto .crypto-book-row.bid i{background:#10b981}'+
+'#page-crypto .crypto-book-mid{padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:18px;font-weight:750;color:var(--text);font-variant-numeric:tabular-nums}#page-crypto .crypto-book-mid small{font-size:10px;font-weight:500;color:var(--muted);margin-left:6px}#page-crypto .crypto-book-empty{padding:18px 0;color:var(--muted);font-size:12px}'+
+'#page-crypto .crypto-order-panel{padding:15px!important}#page-crypto .crypto-order-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:13px}#page-crypto .crypto-order-tabs button{border:1px solid var(--line);background:var(--input-bg,var(--panel));color:var(--text);border-radius:7px;padding:11px;font-weight:750;cursor:pointer}'+
+'#page-crypto .crypto-order-tabs button.active[data-crypto-order-action="buy"]{background:#159b70;border-color:#159b70;color:#fff}#page-crypto .crypto-order-tabs button.active[data-crypto-order-action="sell"]{background:#d74650;border-color:#d74650;color:#fff}'+
+'#page-crypto .crypto-order-types{display:flex;gap:6px;margin-bottom:13px}#page-crypto .crypto-order-types button{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:5px;padding:6px 11px;font-size:11px;font-weight:650}#page-crypto .crypto-order-types button.active{background:var(--input-bg,var(--panel));border-color:var(--text);color:var(--text)}'+
+'#page-crypto .crypto-order-balance{display:flex;justify-content:space-between;gap:10px;padding:10px 0;margin-bottom:12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:11px;color:var(--muted)}#page-crypto .crypto-order-balance strong{color:var(--text);font-variant-numeric:tabular-nums}'+
+'#page-crypto .crypto-order-field{display:block;margin:0 0 11px}#page-crypto .crypto-order-field>span{display:flex;justify-content:space-between;margin-bottom:6px;color:var(--muted);font-size:11px}#page-crypto .crypto-order-field input{width:100%;min-width:0;background:var(--input-bg,var(--panel));border:1px solid var(--line);border-radius:6px;color:var(--text);padding:10px 11px;font-size:13px;outline:none}#page-crypto .crypto-order-field input:focus{border-color:#7b91a8;box-shadow:none}#page-crypto .crypto-order-field input:disabled{opacity:.7}'+
+'#page-crypto .crypto-order-slider{display:grid;grid-template-columns:1fr;gap:7px;margin:6px 0 13px}#page-crypto .crypto-order-slider input{width:100%;accent-color:#20a879}#page-crypto .crypto-slider-marks{display:flex;justify-content:space-between;color:var(--muted);font-size:10px}'+
+'#page-crypto .crypto-order-total{display:flex;justify-content:space-between;padding:10px 0 13px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}#page-crypto .crypto-order-total strong{color:var(--text);font-size:15px;font-variant-numeric:tabular-nums}'+
+'#page-crypto .crypto-order-submit{width:100%;border:0;border-radius:7px;padding:13px 12px;color:#fff;font-size:14px;font-weight:800;cursor:pointer}#page-crypto .crypto-order-submit.buy{background:#159b70}#page-crypto .crypto-order-submit.sell{background:#d74650}#page-crypto .crypto-order-submit:disabled{opacity:.55;cursor:not-allowed}#page-crypto .crypto-order-note{font-size:10px;line-height:1.5;color:var(--muted);margin:10px 0 0}'+
+'@media(max-width:1050px){#page-crypto .crypto-layout{grid-template-columns:minmax(0,1fr)}#page-crypto .crypto-chart-frame{height:460px}#page-crypto .crypto-side{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}'+
+'@media(max-width:650px){#page-crypto .crypto-chart-frame{height:360px;min-height:320px}#page-crypto .crypto-ticker{height:48px}#page-crypto .section-card{padding:12px}#page-crypto .crypto-layout{gap:12px}#page-crypto .crypto-side{grid-template-columns:minmax(0,1fr)}#page-crypto .crypto-order-panel{padding:13px!important}}'+
+'</style>'+pageHeading("Crypto markets","Spot-style crypto trading terminal · Market quotes and account-ledger orders")+
+'<div class="section-card crypto-ticker"><div id="crypto-ticker-tape" style="height:100%"></div></div><div class="crypto-layout"><div class="crypto-main">'+
+'<div class="section-card"><div class="sc-head"><h3>Advanced crypto chart</h3><select id="crypto-symbol" aria-label="Select cryptocurrency">'+cryptoMarketAssets.map(function(a){return '<option value="'+a.tv+'"'+(a.symbol===cryptoOrderState.symbol?' selected':'')+'>'+a.symbol+' · '+a.name+'</option>';}).join("")+'</select></div><div id="crypto-advanced-chart" class="crypto-chart-frame"></div><p class="muted">Live market chart supplied by TradingView.</p></div>'+
+'<div class="section-card"><div class="sc-head"><h3>Markets</h3><span class="muted" id="crypto-price-status">Loading market quotes…</span></div><div class="crypto-market-table">'+table(["Asset","Price","24h Change","Chart","Trade"],rows,"Market list unavailable.")+'</div></div></div>'+
+'<aside class="crypto-side"><div class="section-card crypto-book"><div class="sc-head"><h3>Order Book</h3><span class="muted">Depth preview</span></div><div id="crypto-order-book">'+cryptoOrderBookHTML()+'</div></div>'+
+'<div class="section-card crypto-order-panel"><div class="sc-head"><h3>Order Entry</h3><span class="muted" id="crypto-order-pair">BTC / USD</span></div>'+
+'<div class="crypto-order-tabs"><button type="button" class="active" data-crypto-order-action="buy">Buy</button><button type="button" data-crypto-order-action="sell">Sell</button></div>'+
+'<div class="crypto-order-types"><button type="button" class="active" data-crypto-order-type="market">Market</button><button type="button" data-crypto-order-type="limit">Limit</button></div>'+
+'<div class="crypto-order-balance"><span>Available USD</span><strong id="crypto-order-balance">'+money(rawBalance())+'</strong></div>'+
+'<label class="crypto-order-field"><span><span>Price (USD)</span><span id="crypto-order-price-hint">Market price</span></span><input id="crypto-order-price" type="number" min="0" step="any" inputmode="decimal" disabled></label>'+
+'<label class="crypto-order-field"><span><span>Amount ('+cryptoOrderState.symbol+')</span><span id="crypto-order-owned"></span></span><input id="crypto-order-amount" type="number" min="0" step="0.00000001" inputmode="decimal" placeholder="0.00000000"></label>'+
+'<div class="crypto-order-slider"><input id="crypto-order-slider" type="range" min="0" max="100" step="25" value="0" aria-label="Order size percentage"><div class="crypto-slider-marks"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div></div>'+
+'<div class="crypto-order-total"><span>Total (USD)</span><strong id="crypto-order-total">$0.00</strong></div>'+
+'<button type="button" id="crypto-order-submit" class="crypto-order-submit buy">Buy BTC</button><p class="crypto-order-note" id="crypto-order-error" role="status">Market orders use the latest available reference quote. Limit orders fill only when the current quote reaches your limit.</p></div></aside></div>';
+mountStockTVWidget("crypto-ticker-tape","embed-widget-ticker-tape.js",{symbols:cryptoMarketAssets.slice(0,5).map(function(a){return {proName:a.tv,title:a.name};}),showSymbolLogo:true,displayMode:"adaptive"});
+mountCryptoAdvancedChart((cryptoMarketAssets.find(function(a){return a.symbol===cryptoOrderState.symbol;})||cryptoMarketAssets[0]).tv);
+updateCryptoOrderPanel();refreshCryptoMarketPrices();
+}
+function updateCryptoOrderPanel(){
+ var symbol=cryptoOrderState.symbol,quote=cryptoMarketQuotes[symbol],price=Number(quote&&quote.price||0);
+ var priceInput=$("#crypto-order-price"),amountInput=$("#crypto-order-amount"),balance=$("#crypto-order-balance"),owned=$("#crypto-order-owned"),pair=$("#crypto-order-pair"),submit=$("#crypto-order-submit"),priceHint=$("#crypto-order-price-hint"),book=$("#crypto-order-book"),error=$("#crypto-order-error");
+ if(!priceInput||!amountInput||!submit)return;
+ if(cryptoOrderState.orderType==="market"||!priceInput.value)priceInput.value=price>0?String(price):"";
+ priceInput.disabled=cryptoOrderState.orderType==="market";
+ if(priceHint)priceHint.textContent=cryptoOrderState.orderType==="market"?"Market price":"Your limit price";
+ if(balance)balance.textContent=money(rawBalance());
+ if(owned)owned.textContent=cryptoOrderState.action==="sell"?"Available: "+cryptoHoldingQuantity(symbol).toFixed(8).replace(/0+$/,"").replace(/\.$/,"")+" "+symbol:"";
+ if(pair)pair.textContent=symbol+" / USD";
+ $$("#page-crypto [data-crypto-order-action]").forEach(function(button){button.classList.toggle("active",button.dataset.cryptoOrderAction===cryptoOrderState.action);});
+ $$("#page-crypto [data-crypto-order-type]").forEach(function(button){button.classList.toggle("active",button.dataset.cryptoOrderType===cryptoOrderState.orderType);});
+ submit.className="crypto-order-submit "+cryptoOrderState.action;submit.textContent=(cryptoOrderState.action==="buy"?"Buy ":"Sell ")+symbol;submit.disabled=cryptoOrderState.busy||!price;
+ if(book)book.innerHTML=cryptoOrderBookHTML();
+ if(error)error.textContent=cryptoOrderState.orderType==="market"?"Market orders use the latest available reference quote. Limit orders fill only when the current quote reaches your limit.":"Limit orders execute only when the current market quote satisfies your limit price.";
+ updateCryptoOrderSummary();
+}
+function updateCryptoOrderSummary(){
+ var quote=cryptoMarketQuotes[cryptoOrderState.symbol],marketPrice=Number(quote&&quote.price||0),priceInput=$("#crypto-order-price"),amountInput=$("#crypto-order-amount"),total=$("#crypto-order-total"),submit=$("#crypto-order-submit");
+ if(!priceInput||!amountInput||!total)return;
+ var price=cryptoOrderState.orderType==="market"?marketPrice:Number(priceInput.value||0),amount=Number(amountInput.value||0),usd=price>0&&amount>0?price*amount:0;
+ total.textContent=money(usd);
+ if(submit)submit.disabled=cryptoOrderState.busy||!marketPrice||!Number.isFinite(amount)||amount<=0||!Number.isFinite(price)||price<=0;
+ return {price:price,amount:amount,total:usd};
+}
+function applyCryptoOrderSlider(){
+ var slider=$("#crypto-order-slider"),amount=$("#crypto-order-amount"),quote=cryptoMarketQuotes[cryptoOrderState.symbol];if(!slider||!amount||!quote)return;
+ var percent=Number(slider.value)/100,price=cryptoOrderState.orderType==="market"?Number(quote.price):Number($("#crypto-order-price").value||0),quantity=0;
+ if(cryptoOrderState.action==="buy"&&price>0)quantity=(rawBalance()*percent)/price;
+ if(cryptoOrderState.action==="sell")quantity=cryptoHoldingQuantity(cryptoOrderState.symbol)*percent;
+ amount.value=quantity>0?quantity.toFixed(8):"";updateCryptoOrderSummary();
+}
+function selectCryptoOrderSymbol(symbol){
+ var asset=cryptoMarketAssets.find(function(item){return item.symbol===String(symbol||"").toUpperCase();});if(!asset)return;
+ cryptoOrderState.symbol=asset.symbol;var selector=$("#crypto-symbol");if(selector)selector.value=asset.tv;mountCryptoAdvancedChart(asset.tv);
+ var amount=$("#crypto-order-amount"),slider=$("#crypto-order-slider"),price=$("#crypto-order-price");if(amount)amount.value="";if(slider)slider.value="0";if(price)price.value=cryptoMarketQuotes[asset.symbol]?String(cryptoMarketQuotes[asset.symbol].price):"";
+ updateCryptoOrderPanel();
+}
+async function submitCryptoOrder(){
+ if(cryptoOrderState.busy)return;
+ var error=$("#crypto-order-error"),submit=$("#crypto-order-submit"),values=updateCryptoOrderSummary();if(error)error.textContent="";
+ if(!values||!Number.isFinite(values.amount)||values.amount<=0||!Number.isFinite(values.price)||values.price<=0){if(error)error.textContent="Enter a valid crypto amount and price.";return;}
+ var total=values.amount*values.price;
+ if(cryptoOrderState.action==="buy"&&total>rawBalance()+0.000001){if(error)error.textContent="Insufficient available USD balance.";return;}
+ if(cryptoOrderState.action==="sell"&&values.amount>cryptoHoldingQuantity(cryptoOrderState.symbol)+1e-8){if(error)error.textContent="You do not have enough "+cryptoOrderState.symbol+" to sell.";return;}
+ cryptoOrderState.busy=true;if(submit){submit.disabled=true;submit.textContent="Processing…";}
+ try{
+  var result=await req("/crypto/trade",{method:"POST",body:JSON.stringify({symbol:cryptoOrderState.symbol,action:cryptoOrderState.action,amount:values.amount,price:values.price,total_usd:total,order_type:cryptoOrderState.orderType})});
+  var filled=result.trade||{},amountInput=$("#crypto-order-amount"),slider=$("#crypto-order-slider");if(amountInput)amountInput.value="";if(slider)slider.value="0";
+  toast((cryptoOrderState.action==="buy"?"Buy":"Sell")+" "+cryptoOrderState.symbol+" filled: "+Number(filled.amount||values.amount).toFixed(8)+" "+cryptoOrderState.symbol+".");
+  await loadAll();
+ }catch(err){if(error)error.textContent=err.message||"Unable to submit this crypto order.";}
+ finally{cryptoOrderState.busy=false;updateCryptoOrderPanel();}
+}
+async function refreshCryptoMarketPrices(){
+ if(cryptoMarketLoading)return;cryptoMarketLoading=true;var status=$("#crypto-price-status");
+ try{
+  var symbols=cryptoMarketAssets.map(function(asset){return asset.symbol;}).join(","),response=await req("/market/crypto?symbols="+encodeURIComponent(symbols)),quotes=response&&response.quotes||{};
+  Object.keys(quotes).forEach(function(symbol){var row=quotes[symbol],price=Number(row&&row.price);if(Number.isFinite(price)&&price>0)cryptoMarketQuotes[symbol]={price:price,change:cryptoMarketQuotes[symbol]?cryptoMarketQuotes[symbol].change:null};});
+  cryptoMarketUpdatedAt=Date.now();
+ }catch(error){console.warn("Crypto market prices:",error);}
+ finally{
+  cryptoMarketAssets.forEach(function(asset){var quote=cryptoMarketQuotes[asset.symbol],price=$('[data-crypto-price="'+asset.symbol+'"]'),change=$('[data-crypto-change="'+asset.symbol+'"]');if(price)price.textContent=quote?cryptoPriceText(quote.price):"Unavailable";if(change){var n=quote&&Number(quote.change);change.textContent=Number.isFinite(n)?(n>0?"+":"")+n.toFixed(2)+"%":"—";change.className="mono "+(Number.isFinite(n)?(n>=0?"positive":"negative"):"");}});
+  if(status)status.textContent=cryptoMarketUpdatedAt?"Updated "+new Date(cryptoMarketUpdatedAt).toLocaleTimeString():"Market quotes unavailable";
+  cryptoMarketLoading=false;updateCryptoOrderPanel();
+ }
 }
 function mountCryptoAdvancedChart(symbol){activeCryptoSymbol=symbol||activeCryptoSymbol;var box=$("#crypto-advanced-chart");if(!box)return;box.innerHTML="";var wrap=document.createElement("div");wrap.className="tradingview-widget-container";wrap.style.height="100%";var widget=document.createElement("div");widget.className="tradingview-widget-container__widget";widget.style.height="100%";wrap.appendChild(widget);var script=document.createElement("script");script.src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";script.async=true;script.text=JSON.stringify({autosize:true,symbol:activeCryptoSymbol,interval:"D",timezone:"Etc/UTC",theme:tradingViewTheme(),style:"1",locale:"en",allow_symbol_change:true,calendar:false,support_host:"https://www.tradingview.com"});wrap.appendChild(script);box.appendChild(wrap);}
 async function refreshCryptoMarketPrices(){if(cryptoMarketLoading)return;cryptoMarketLoading=true;var status=$("#crypto-price-status");try{var ids=cryptoMarketAssets.map(function(a){return a.id;}).join(","),response=await fetch("https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids="+encodeURIComponent(ids)+"&price_change_percentage=24h",{headers:{Accept:"application/json"},cache:"no-store"});if(!response.ok)throw new Error("Crypto market feed unavailable");var data=await response.json();if(!Array.isArray(data))throw new Error("Unexpected crypto market response");data.forEach(function(row){var asset=cryptoMarketAssets.find(function(a){return a.id===row.id;});if(asset&&Number.isFinite(Number(row.current_price)))cryptoMarketQuotes[asset.symbol]={price:Number(row.current_price),change:Number(row.price_change_percentage_24h)};});cryptoMarketUpdatedAt=Date.now();}catch(error){console.warn("Crypto market prices:",error);}finally{cryptoMarketAssets.forEach(function(a){var q=cryptoMarketQuotes[a.symbol],price=$('[data-crypto-price="'+a.symbol+'"]'),change=$('[data-crypto-change="'+a.symbol+'"]');if(price)price.textContent=q?"$"+q.price.toLocaleString("en-US",{maximumFractionDigits:q.price<1?6:2}):"Unavailable";if(change){var n=q&&Number(q.change);change.textContent=Number.isFinite(n)?(n>0?"+":"")+n.toFixed(2)+"%":"—";change.className="mono "+(Number.isFinite(n)?(n>=0?"positive":"negative"):"");}});if(status)status.textContent=cryptoMarketUpdatedAt?"Updated "+new Date(cryptoMarketUpdatedAt).toLocaleTimeString():"Live prices unavailable";cryptoMarketLoading=false;}}
