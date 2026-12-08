@@ -1157,16 +1157,36 @@ async function confirmStockTrade(){
  }
 }
 function handleStockMarketClick(event){
+ var closeChart=event.target.closest("[data-portfolio-stock-chart-close]");
+ if(closeChart){event.stopPropagation();closePortfolioStockChart();return;}
+ if(event.target.id==="portfolio-stock-chart-backdrop"){closePortfolioStockChart();return;}
+ var portfolioSell=event.target.closest("[data-portfolio-stock-sell]");
+ if(portfolioSell){
+  event.stopPropagation();
+  var sellSymbol=portfolioSell.dataset.portfolioStockSell;
+  var sellPosition=(state.portfolio&&state.portfolio.positions||[]).find(function(item){return String(item.symbol||"").toUpperCase()===sellSymbol;});
+  if(!sellPosition){toast("Stock holding was not found. Refresh your portfolio.");return;}
+  openStockTradeModal(sellSymbol,{action:"sell",lockedAction:true,maxShares:Number(sellPosition.shares_owned??sellPosition.qty??sellPosition.quantity??0),price:Number(sellPosition.current_price??sellPosition.price??0)});
+  return;
+ }
+ var portfolioChart=event.target.closest("[data-portfolio-stock-chart]");
+ if(portfolioChart){event.stopPropagation();openPortfolioStockChart(portfolioChart.dataset.portfolioStockChart);return;}
  var close=event.target.closest("[data-stock-trade-close]");
  if(close){event.stopPropagation();closeStockTradeModal();return;}
  if(event.target.id==="trade-modal-backdrop"){closeStockTradeModal();return;}
  var action=event.target.closest("[data-stock-trade-action]");
  if(action){
+  if(stockTradeState.lockedAction&&action.dataset.stockTradeAction!==stockTradeState.action)return;
   stockTradeState.action=action.dataset.stockTradeAction;
-  document.querySelectorAll("[data-stock-trade-action]").forEach(function(button){button.classList.toggle("active",button===action);});
+  document.querySelectorAll("[data-stock-trade-action]").forEach(function(button){button.classList.toggle("active",button.dataset.stockTradeAction===stockTradeState.action);});
   var confirm=$("#trade-confirm-button");
   if(confirm){confirm.textContent=stockTradeState.action==="buy"?"Confirm Buy":"Confirm Sell";confirm.classList.toggle("sell",stockTradeState.action==="sell");}
+  var label=$('label[for="trade-usd-amount"]');
+  if(label)label.textContent=stockTradeState.action==="sell"?"Shares to sell":"Amount (USD)";
+  var input=$("#trade-usd-amount");
+  if(input){input.value="";input.max="";input.step=stockTradeState.action==="sell"?"0.00000001":"0.01";input.placeholder=stockTradeState.action==="sell"?"Enter shares to sell":"Enter amount in USD";}
   var error=$("#trade-modal-error");if(error)error.textContent="";
+  $("#trade-estimated-shares").value="—";
   return;
  }
  if(event.target.closest("#trade-confirm-button")){event.stopPropagation();confirmStockTrade();return;}
