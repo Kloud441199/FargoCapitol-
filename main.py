@@ -358,7 +358,7 @@ with engine.begin() as connection:
                 WHERE quantity > 0
                 ON CONFLICT (user_id, symbol) DO NOTHING;
             END IF;
-        END
+        END;
         $migrate$;
         """
     )
