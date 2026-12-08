@@ -786,9 +786,15 @@ async def submit_stock_trade(payload: StockTradeInput,
         execution_price = Decimal(str(quote["price"])).quantize(Decimal("0.000001"))
     except Exception:
         raise HTTPException(status_code=503, detail="A current stock quote is unavailable. Please try again.")
-    amount = Decimal(str(payload.usd_amount)).quantize(Decimal("0.01"))
-    shares = (amount / execution_price).quantize(Decimal("0.00000001"))
-    if execution_price <= 0 or shares <= 0:
+    if execution_price <= 0:
+        raise HTTPException(status_code=503, detail="The current stock price is invalid.")
+    if action == "buy":
+        amount = Decimal(str(payload.usd_amount)).quantize(Decimal("0.01"))
+        shares = (amount / execution_price).quantize(Decimal("0.00000001"))
+    else:
+        shares = Decimal(str(payload.shares)).quantize(Decimal("0.00000001"))
+        amount = (shares * execution_price).quantize(Decimal("0.01"))
+    if shares <= 0 or amount <= 0:
         raise HTTPException(status_code=400, detail="The order amount is too small.")
 
     try:
