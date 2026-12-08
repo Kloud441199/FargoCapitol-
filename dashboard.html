@@ -578,7 +578,7 @@ var active=pos.length?String(pos.length):"0";
 var pl=state.portfolio&&state.portfolio.unrealized_pl!=null?money(state.portfolio.unrealized_pl):"—";
 var empty=rawBalance()===0;
 var kyc=state.kyc&&state.kyc.status?String(state.kyc.status).replace(/_/g," "):"Verification pending";
-var holdingRows=pos.map(function(x){return '<tr><td><strong>'+esc(x.symbol||x.name||x.base_asset||"Asset")+'</strong></td><td class="mono">'+esc(x.qty??x.quantity??"—")+'</td><td class="mono">'+(x.market_value!=null?money(x.market_value):"—")+'</td><td class="'+(Number(x.unrealized_pl)>=0?"positive":"negative")+'">'+(x.unrealized_pl!=null?money(x.unrealized_pl):"—")+'</td></tr>';});
+var holdingRows=pos.map(function(x){var sym=String(x.symbol||x.base_asset||"").toUpperCase(),company=x.company_name||x.name||({AAPL:"Apple Inc.",TSLA:"Tesla, Inc.",NVDA:"NVIDIA Corporation",AMZN:"Amazon.com, Inc.",GOOGL:"Alphabet Inc.",META:"Meta Platforms, Inc.",MSFT:"Microsoft Corporation"})[sym]||sym;return '<tr><td><strong>'+esc(sym)+'</strong><div class="muted">'+esc(company)+'</div></td><td class="mono">'+esc(x.qty??x.quantity??"—")+'</td><td class="mono">'+(x.market_value!=null?money(x.market_value):"—")+'</td><td class="'+(Number(x.unrealized_pl)>=0?"positive":"negative")+'">'+(x.unrealized_pl!=null?money(x.unrealized_pl):"—")+'</td></tr>';});
 var activityRows=state.transactions.slice(0,5).map(function(t){return '<tr><td>'+esc(t.created_at||t.requested_at||"—")+'</td><td>'+esc(t.type||t.kind||"Transaction")+'</td><td class="mono">'+(t.amount_usd!=null?money(t.amount_usd):"—")+'</td><td>'+esc(t.status||"—")+'</td></tr>';});
 $("#page-overview").innerHTML=pageHeading("Welcome back, "+greetingName(),new Date().toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"}),'<button class="btn btn-solid" data-page="fund">＋ Deposit</button><button class="btn" data-page="plans-page">Explore plans</button>')+
 '<div class="overview-tabs"><button class="overview-tab active" data-overview-tab="overview">Overview</button><button class="overview-tab" data-overview-tab="holdings">Holdings</button><span class="overview-status">● '+esc(kyc)+'</span></div>'+
@@ -599,7 +599,7 @@ if(!window.Chart){console.error("Chart.js is unavailable; holdings chart was not
 window.fargoDonutCharts=window.fargoDonutCharts||{};
 if(window.fargoDonutCharts[id]){window.fargoDonutCharts[id].destroy();delete window.fargoDonutCharts[id];}
 var rows=(Array.isArray(pos)?pos:[]).map(function(item){
-var label=String(item.symbol||item.name||item.base_asset||"Asset");
+var symbol=String(item.symbol||item.base_asset||"").toUpperCase();var names={AAPL:"Apple Inc.",TSLA:"Tesla, Inc.",NVDA:"NVIDIA Corporation",AMZN:"Amazon.com, Inc.",GOOGL:"Alphabet Inc.",META:"Meta Platforms, Inc.",MSFT:"Microsoft Corporation",SPY:"SPDR S&P 500 ETF"};var label=String(item.company_name||item.name||names[symbol]||symbol||"Asset");
 var value=Number(item.current_market_value??item.market_value??item.value_usd??0);
 return {label:label,value:Number.isFinite(value)&&value>0?value:0};
 }).filter(function(item){return item.value>0;});
