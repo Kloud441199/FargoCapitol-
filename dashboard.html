@@ -1168,7 +1168,7 @@ function handleStockMarketClick(event){
   var sellSymbol=portfolioSell.dataset.portfolioStockSell;
   var sellPosition=(state.portfolio&&state.portfolio.positions||[]).find(function(item){return String(item.symbol||"").toUpperCase()===sellSymbol;});
   if(!sellPosition){toast("Stock holding was not found. Refresh your portfolio.");return;}
-  openStockTradeModal(sellSymbol,{action:"sell",lockedAction:true,maxShares:Number(sellPosition.shares_owned??sellPosition.qty??sellPosition.quantity??0),price:Number(sellPosition.current_price??sellPosition.price??0)});
+  openStockTradeModal(sellSymbol,{action:"sell",lockedAction:true,maxShares:Number(sellPosition.shares_owned??sellPosition.qty??sellPosition.quantity??0),price:sellPosition.current_price_is_live?Number(sellPosition.current_price??sellPosition.price??0):0});
   return;
  }
  var portfolioChart=event.target.closest("[data-portfolio-stock-chart]");
