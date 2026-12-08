@@ -343,7 +343,7 @@ Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
     connection.exec_driver_sql(
         """
-        DO $
+        DO $migrate$
         BEGIN
             IF EXISTS (
                 SELECT 1 FROM information_schema.tables
@@ -358,7 +358,8 @@ with engine.begin() as connection:
                 WHERE quantity > 0
                 ON CONFLICT (user_id, symbol) DO NOTHING;
             END IF;
-        END $;
+        END
+        $migrate$;
         """
     )
     connection.exec_driver_sql(
