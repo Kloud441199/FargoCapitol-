@@ -1081,7 +1081,8 @@ async function openStockTradeModal(symbol,options){
  var stock=stockMarketSymbols.find(function(item){return item.symbol.split(":").pop()===ticker;});
  if(!stock||!["TSLA","NVDA","AMZN","GOOGL","META"].includes(ticker)){toast("This stock is not available for trading.");return;}
  var portfolioPosition=(state.portfolio&&state.portfolio.positions||[]).find(function(item){return String(item.symbol||"").toUpperCase()===ticker;});
- var price=Number(options.price||portfolioPosition&&(portfolioPosition.current_price||portfolioPosition.price)||stockPriceFromCell(ticker)||0);
+ var portfolioLivePrice=portfolioPosition&&portfolioPosition.current_price_is_live?Number(portfolioPosition.current_price||portfolioPosition.price||0):0;
+ var price=Number(options.price||portfolioLivePrice||stockPriceFromCell(ticker)||0);
  if(!price){
   try{
    var quotePayload=await fetch("/api/market/stocks?symbols="+encodeURIComponent(ticker),{headers:{Accept:"application/json"},cache:"no-store"}).then(function(response){if(!response.ok)throw new Error("Quote unavailable");return response.json();});
