@@ -575,6 +575,104 @@ def login(user: UserLogin, request: Request, db: Session = Depends(get_db)):
     }
 
 
+
+# --- PUBLIC MARKET DATA API ---
+# Yahoo Finance is called server-side so browsers do not hit its endpoint directly.
+# Quotes are cached briefly to reduce upstream requests and avoid unnecessary rate limits.
+_STOCK_QUOTE_CACHE = {}
+_STOCK_QUOTE_CACHE_AT = None
+_STOCK_QUOTE_CACHE_TTL_SECONDS = 30
+_STOCK_QUOTE_SYMBOLS = {"TSLA", "NVDA", "AMZN", "GOOGL", "META"}
+
+def _fetch_yahoo_stock_quote(ticker: str):
+    url = (
+        "https://query1.finance.yahoo.com/v8/finance/chart/"
+        + ticker
+        + "?range=1d&interval=1m"
+    )
+    request = URLRequest(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 FargoCapitol/1.0",
+        },
+    )
+    with urlopen(request, timeout=8) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+
+    chart = payload.get("chart") or {}
+    results = chart.get("result") or []
+    if not results:
+        raise ValueError("Yahoo Finance returned no quote data")
+    meta = results[0].get("meta") or {}
+    price = meta.get("regularMarketPrice")
+    previous = meta.get("chartPreviousClose") or meta.get("previousClose")
+    if price is None or previous is None:
+        raise ValueError("Yahoo Finance quote is incomplete")
+    price = float(price)
+    previous = float(previous)
+    if not math.isfinite(price) or not math.isfinite(previous) or price <= 0 or previous <= 0:
+        raise ValueError("Yahoo Finance returned invalid prices")
+
+    return {
+        "symbol": ticker,
+        "price": price,
+        "previous_close": previous,
+        "change_percent": ((price - previous) / previous) * 100,
+        "currency": meta.get("currency") or "USD",
+        "market_state": meta.get("marketState") or "UNKNOWN",
+    }
+
+
+@app.get("/api/market/stocks")
+async def get_stock_market_quotes(symbols: str = "TSLA,NVDA,AMZN,GOOGL,META"):
+    global _STOCK_QUOTE_CACHE, _STOCK_QUOTE_CACHE_AT
+
+    requested = []
+    for raw_symbol in symbols.split(","):
+        ticker = raw_symbol.strip().upper()
+        if ticker in _STOCK_QUOTE_SYMBOLS and ticker not in requested:
+            requested.append(ticker)
+    if not requested:
+        raise HTTPException(status_code=400, detail="No supported stock symbols were requested.")
+
+    now = datetime.now(timezone.utc)
+    cache_is_fresh = (
+        _STOCK_QUOTE_CACHE_AT is not None
+        and (now - _STOCK_QUOTE_CACHE_AT).total_seconds() < _STOCK_QUOTE_CACHE_TTL_SECONDS
+    )
+    if not cache_is_fresh:
+        results = await asyncio.gather(
+            *[asyncio.to_thread(_fetch_yahoo_stock_quote, ticker) for ticker in requested],
+            return_exceptions=True,
+        )
+        refreshed = {}
+        for ticker, result in zip(requested, results):
+            if isinstance(result, Exception):
+                refreshed[ticker] = {"error": "Quote temporarily unavailable"}
+            else:
+                refreshed[ticker] = result
+        # Keep successful quotes if one upstream symbol temporarily fails.
+        for ticker, quote in refreshed.items():
+            if "price" in quote:
+                _STOCK_QUOTE_CACHE[ticker] = quote
+        _STOCK_QUOTE_CACHE_AT = now
+
+    quotes = {}
+    for ticker in requested:
+        cached = _STOCK_QUOTE_CACHE.get(ticker)
+        if cached:
+            quotes[ticker] = cached
+        else:
+            quotes[ticker] = {"error": "Quote temporarily unavailable"}
+
+    return {
+        "source": "Yahoo Finance",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "quotes": quotes,
+    }
+
+
 # --- 6A. AUTHENTICATED ACCOUNT API ---
 @app.get("/api/auth/me")
 def get_current_user(request: Request, db: Session = Depends(get_db)):
