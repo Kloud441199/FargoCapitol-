@@ -605,8 +605,9 @@ var value=Number(item.current_market_value??item.market_value??item.value_usd??0
 return {label:label,value:Number.isFinite(value)&&value>0?value:0};
 }).filter(function(item){return item.value>0;});
 if(!rows.length)return;
+var isDark=document.documentElement.dataset.theme!=="light";
+var textColor=isDark?"#ffffff":"#0a1421";
 var root=getComputedStyle(document.documentElement);
-var textColor=root.getPropertyValue("--text").trim()||"#edf3f8";
 var panelColor=root.getPropertyValue("--panel").trim()||"#101c2d";
 var borderColor=root.getPropertyValue("--line").trim()||"rgba(148,163,184,.2)";
 var colors=["#20a879","#d8b56d","#3b82f6","#a855f7","#f97316","#ec4899","#06b6d4","#84cc16"];
@@ -618,7 +619,7 @@ window.fargoDonutCharts[chartKey]=new Chart(canvas.getContext("2d"),{
  type:"doughnut",
  data:{labels:rows.map(function(item){return item.label;}),datasets:[{data:rows.map(function(item){return item.value;}),backgroundColor:rows.map(function(item,index){return segmentColor(index);}),borderColor:panelColor,borderWidth:3,hoverOffset:7}]},
  options:{responsive:true,maintainAspectRatio:false,cutout:"68%",plugins:{
-  legend:{display:true,position:"bottom",labels:{color:getComputedStyle(document.documentElement).getPropertyValue("--text").trim()||textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},
+  legend:{display:true,position:"bottom",labels:{color:textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},
   tooltip:{backgroundColor:panelColor,titleColor:textColor,bodyColor:textColor,footerColor:textColor,borderColor:borderColor,borderWidth:1,callbacks:{label:function(context){return " "+context.label+": "+money(context.parsed);}}}
  }}
 });
@@ -661,8 +662,9 @@ var value=Number(item.current_market_value??item.market_value??item.value_usd??0
 return {label:label,value:Number.isFinite(value)&&value>0?value:0};
 }).filter(function(item){return item.value>0;});
 if(!rows.length)return;
+var isDark=document.documentElement.dataset.theme!=="light";
+var textColor=isDark?"#ffffff":"#0a1421";
 var root=getComputedStyle(document.documentElement);
-var textColor=root.getPropertyValue("--text").trim()||"#edf3f8";
 var panelColor=root.getPropertyValue("--panel").trim()||"#101c2d";
 var borderColor=root.getPropertyValue("--line").trim()||"rgba(148,163,184,.2)";
 var colors=["#20a879","#d8b56d","#3b82f6","#a855f7","#f97316","#ec4899","#06b6d4","#84cc16"];
@@ -674,7 +676,7 @@ window.fargoDonutCharts[chartKey]=new Chart(canvas.getContext("2d"),{
  type:"doughnut",
  data:{labels:rows.map(function(item){return item.label;}),datasets:[{data:rows.map(function(item){return item.value;}),backgroundColor:rows.map(function(item,index){return segmentColor(index);}),borderColor:panelColor,borderWidth:3,hoverOffset:7}]},
  options:{responsive:true,maintainAspectRatio:false,cutout:"68%",plugins:{
-  legend:{display:true,position:"bottom",labels:{color:getComputedStyle(document.documentElement).getPropertyValue("--text").trim()||textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},
+  legend:{display:true,position:"bottom",labels:{color:textColor,usePointStyle:true,pointStyle:"circle",padding:18,boxWidth:9}},
   tooltip:{backgroundColor:panelColor,titleColor:textColor,bodyColor:textColor,footerColor:textColor,borderColor:borderColor,borderWidth:1,callbacks:{label:function(context){return " "+context.label+": "+money(context.parsed);}}}
  }}
 });
@@ -1409,7 +1411,7 @@ $("#tb-burger").addEventListener("click",function(){$("#dash-sidebar").classList
 $("#notif-button").addEventListener("click",function(){var opened=$("#notif-panel").classList.toggle("open");$("#profile-panel").classList.remove("open");if(opened)loadNotifications();});$("#profile-button").addEventListener("click",function(){$("#profile-panel").classList.toggle("open");$("#notif-panel").classList.remove("open");});document.addEventListener("click",function(e){if(!e.target.closest("#notif-panel,#notif-button"))$("#notif-panel").classList.remove("open");if(!e.target.closest("#profile-panel,#profile-button"))$("#profile-panel").classList.remove("open");});
 async function logout(){try{if(Api.clearToken)Api.clearToken();}finally{location.href="/login.html";}}$("#logout-link").addEventListener("click",function(e){e.preventDefault();logout();});$("#profile-logout").addEventListener("click",logout);
 $("#refer-copy").addEventListener("click",function(){var v=$("#refer-input").value;if(!v){toast("Referral link is not available yet.");return;}if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(function(){toast("Referral link copied.");}).catch(function(){toast("Could not copy referral link.");});else toast(v);});
-$("#theme-toggle-btn").addEventListener("click",function(){var next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("fcl_theme",next);}catch(e){}if($("#page-stock-mkt")&&$("#page-stock-mkt").innerHTML.indexOf("stock-terminal-grid")!==-1)renderStockMarket();});
+$("#theme-toggle-btn").addEventListener("click",function(){var next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("fcl_theme",next);}catch(e){}window.fargoDonutCharts=window.fargoDonutCharts||{};Object.keys(window.fargoDonutCharts).forEach(function(key){var chart=window.fargoDonutCharts[key];if(chart&&typeof chart.destroy==="function")chart.destroy();delete window.fargoDonutCharts[key];});loadOverview();loadPortfolio();if($("#page-stock-mkt")&&$("#page-stock-mkt").innerHTML.indexOf("stock-terminal-grid")!==-1)renderStockMarket();});
 var selectedCopyFunding="balance";
 function savedWalletForCopy(){var wallets=Array.isArray(state.wallets)?state.wallets:[];return wallets.find(function(w){return w&&w.address;})||null;}
 function updateCopyFundingUI(){var crypto=selectedCopyFunding==="crypto";$$("[data-copy-source]").forEach(function(card){card.classList.toggle("active",card.dataset.copySource===selectedCopyFunding);});var amount=Number($("#cm-amount").value||0),minimum=Number($("#cm-confirm").dataset.minimum||0);var error=$("#cm-error");error.textContent="";var disabled=false;if(!Number.isFinite(amount)||amount<minimum){error.textContent="Enter an amount at least equal to the trader minimum.";disabled=true;}else if(crypto){error.textContent="Crypto wallet funding is not enabled. A saved public address is not a verified wallet connection.";disabled=true;}else if(zeroPlan()||amount>rawBalance()){error.textContent="Insufficient available account balance or an eligible account plan is required.";disabled=true;}$("#cm-confirm").disabled=disabled;}
