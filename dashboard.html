@@ -1452,10 +1452,9 @@ function mountTradingView(symbol){
   calendar:false,
   support_host:"https://www.tradingview.com"
  });
- wrap.appendChild(script);
  box.appendChild(wrap);
+ wrap.appendChild(script);
 }
-const depositNetworkOptions=
 const depositNetworkOptions={BTC:["Bitcoin"],ETH:["ERC20"],USDT:["TRC20"],USDC:["ERC20"],SOL:["Solana"],BNB:["BEP20"]};
 var fundMarketPrices={};
 var fundPriceUpdatedAt=0;
