@@ -753,6 +753,30 @@ document.getElementById("fp-btn-done").addEventListener("click", function () {
    either one. Previously it always sent the input under the
    `email` key, which is why username login never worked.
    ============================================================ */
+
+/* Reset sign-in UI when restored from the browser Back/Forward Cache. */
+window.addEventListener("pageshow", function (event) {
+  var button = document.getElementById("login-submit");
+  var errorBox = document.getElementById("login-error");
+
+  if (button) {
+    button.disabled = false;
+    button.textContent = "Sign in →";
+    button.removeAttribute("aria-busy");
+    button.querySelectorAll(".loading-spinner, .spinner").forEach(function (spinner) {
+      spinner.remove();
+    });
+  }
+
+  if (errorBox) {
+    errorBox.textContent = "";
+    errorBox.style.display = "none";
+  }
+
+  // A restored login page must wait for a deliberate form submission.
+  // The login form has no automatic submit handler outside its submit event.
+});
+
 document.getElementById("login-form").addEventListener("submit", async function (e) {
   e.preventDefault();
   var errorBox = document.getElementById("login-error");
