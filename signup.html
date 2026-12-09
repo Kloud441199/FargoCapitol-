@@ -11,6 +11,7 @@
   })();
 </script>
 <link rel="stylesheet" href="/css/styles.css">
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <style>
 .input-icon.has-toggle input{padding-right:46px}
 .pw-toggle{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:transparent;border:0;color:var(--text-dimmer);cursor:pointer;border-radius:8px;padding:0}
@@ -138,6 +139,7 @@
           </div>
         </div>
 
+        <div class="field" style="margin-top:18px;"><div class="cf-turnstile" data-sitekey="YOUR_CLOUDFLARE_SITE_KEY" data-theme="auto" data-size="normal"></div></div>
         <div class="form-row-between" style="margin-top: 10px;">
           <label class="check">
             <input type="checkbox" id="f-agree" required>
@@ -173,6 +175,13 @@ document.getElementById("signup-form").addEventListener("submit", async function
     return;
   }
 
+  const turnstileToken = document.querySelector('[name="cf-turnstile-response"]')?.value;
+  if (!turnstileToken) {
+    errorBox.textContent = "Please complete the human verification.";
+    errorBox.style.display = "block";
+    return;
+  }
+
   const btn = document.getElementById("signup-submit");
   btn.disabled = true;
   btn.textContent = "Creating account…";
@@ -188,6 +197,7 @@ document.getElementById("signup-form").addEventListener("submit", async function
         confirm_password: confirm,
         country: document.getElementById("f-country").value,
         currency: document.getElementById("f-currency").value,
+        turnstile_token: turnstileToken,
       }),
     });
     
@@ -198,6 +208,7 @@ document.getElementById("signup-form").addEventListener("submit", async function
     window.location.href = "dashboard.html"; 
 
   } catch (err) {
+    if (window.turnstile) window.turnstile.reset();
     errorBox.textContent = err.message;
     errorBox.style.display = "block";
     btn.disabled = false;
