@@ -19,6 +19,7 @@ import asyncio
 from urllib.request import Request as URLRequest, urlopen
 import ipaddress
 import json
+import urllib.parse
 import os
 
 # --- 1. SETUP DATABASE ---
@@ -404,6 +405,7 @@ with engine.begin() as connection:
 SECRET_KEY = os.getenv("JWT_SECRET")
 if not SECRET_KEY:
     raise RuntimeError("JWT_SECRET environment variable is not set")
+TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 30  # 30 days
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -431,6 +433,7 @@ class UserSignup(BaseModel):
     full_name: str
     country: str = Field(..., min_length=2, max_length=100)
     currency: str = Field(..., min_length=3, max_length=3)
+    turnstile_token: str = Field(..., min_length=1, max_length=4096)
 
 class UserLogin(BaseModel):
     identifier: str
@@ -550,8 +553,28 @@ def create_notification(db, user_id, title, body, kind="account"):
 
 
 # --- 6. API ROUTES ---
+def verify_turnstile(token: str):
+    if not TURNSTILE_SECRET_KEY:
+        raise HTTPException(status_code=503, detail="Human verification is not configured.")
+    payload = urllib.parse.urlencode({"secret": TURNSTILE_SECRET_KEY, "response": token}).encode("utf-8")
+    request = URLRequest(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST"
+    )
+    try:
+        with urlopen(request, timeout=8) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Human verification service is temporarily unavailable.") from exc
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail="Human verification failed. Please try again.")
+
+
 @app.post("/api/auth/signup")
 def signup(user: UserSignup, db: Session = Depends(get_db)):
+    verify_turnstile(user.turnstile_token)
     if len(user.password.encode("utf-8")) > 72:
         raise HTTPException(status_code=400, detail="Password must be 72 bytes or fewer")
 
@@ -563,7 +586,7 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
 
     country = user.country.strip()
     currency = user.currency.strip().upper()
-    supported_currencies = {"USD", "EUR", "GBP", "NGN", "INR", "CAD", "AUD", "ZAR", "GHS", "KES", "AED", "JPY", "CHF"}
+    supported_currencies = {"USD", "CNY", "EUR", "JPY", "INR", "GBP", "RUB", "CAD", "BRL", "MXN", "KRW", "AUD"}
     if len(country) < 2:
         raise HTTPException(status_code=400, detail="Please select your country")
     if currency not in supported_currencies:
