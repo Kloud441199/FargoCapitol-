@@ -1279,7 +1279,6 @@ function cryptoOrderBookHTML(){
  return '<div class="crypto-book-head"><span>Price (USDT)</span><span>Amount ('+cryptoOrderState.symbol+')</span></div><div class="crypto-book-label ask-label">Asks</div><div class="crypto-book-asks">'+asks+'</div><div class="crypto-book-mid '+(Number(quote.change)<0?"down":"")+'">'+cryptoPriceText(price)+' <small>Last price · reference depth</small></div><div class="crypto-book-label bid-label">Bids</div><div class="crypto-book-bids">'+bids+'</div>';
 }
 function renderCrypto(){
-function renderCrypto(){
  var asset=cryptoMarketAssets.find(function(a){return a.symbol===cryptoOrderState.symbol;})||cryptoMarketAssets[0],quote=cryptoMarketQuotes[asset.symbol]||{},change=Number(quote.change),changeText=Number.isFinite(change)?(change>0?"+":"")+change.toFixed(2)+"%":"—";
  $("#page-crypto").innerHTML='<style>'+
  '#page-crypto{display:none;min-width:0;margin:0;padding:0 0 calc(104px + env(safe-area-inset-bottom))!important;overflow:visible}#page-crypto.active{display:block}#page-crypto>.dash-greeting,#page-crypto>.page-heading{display:none!important}'+
@@ -1351,7 +1350,6 @@ function updateCryptoOrderSummary(source){
  if(submit)submit.disabled=cryptoOrderState.busy||!Number.isFinite(amount)||amount<=0||!Number.isFinite(price)||price<=0;
  return {price:price,amount:amount,total:total};
 }
-function applyCryptoOrderSlider(){
 function applyCryptoOrderSlider(){
  var slider=$("#crypto-order-slider"),amount=$("#crypto-order-amount"),quote=cryptoMarketQuotes[cryptoOrderState.symbol];if(!slider||!amount||!quote)return;
  var percent=Number(slider.value)/100,price=cryptoOrderState.orderType==="market"?Number(quote.price):Number($("#crypto-order-price").value||0),quantity=0;
