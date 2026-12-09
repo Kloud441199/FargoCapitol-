@@ -75,19 +75,20 @@
               <select id="f-country" required>
                 <option value="">Select your country</option>
                 <option value="United States">United States</option>
-                <option value="United Kingdom">United Kingdom</option>
-                <option value="Nigeria">Nigeria</option>
-                <option value="India">India</option>
+                <option value="China">China</option>
                 <option value="Germany">Germany</option>
-                <option value="France">France</option>
-                <option value="Canada">Canada</option>
-                <option value="Australia">Australia</option>
-                <option value="South Africa">South Africa</option>
-                <option value="Ghana">Ghana</option>
-                <option value="Kenya">Kenya</option>
-                <option value="United Arab Emirates">United Arab Emirates</option>
                 <option value="Japan">Japan</option>
-                <option value="Switzerland">Switzerland</option>
+                <option value="India">India</option>
+                <option value="United Kingdom">United Kingdom</option>
+                <option value="France">France</option>
+                <option value="Italy">Italy</option>
+                <option value="Russia">Russia</option>
+                <option value="Canada">Canada</option>
+                <option value="Brazil">Brazil</option>
+                <option value="Spain">Spain</option>
+                <option value="Mexico">Mexico</option>
+                <option value="South Korea">South Korea</option>
+                <option value="Australia">Australia</option>
               </select>
             </div>
           </div>
@@ -96,17 +97,17 @@
             <div class="input-icon">
               <select id="f-currency" required>
                 <option value="USD">USD — US Dollar</option>
+                <option value="CNY">CNY — Chinese Yuan</option>
                 <option value="EUR">EUR — Euro</option>
-                <option value="GBP">GBP — British Pound</option>
-                <option value="INR">INR — Indian Rupee</option>
-                <option value="CAD">CAD — Canadian Dollar</option>
-                <option value="AUD">AUD — Australian Dollar</option>
-                <option value="ZAR">ZAR — South African Rand</option>
-                <option value="GHS">GHS — Ghanaian Cedi</option>
-                <option value="KES">KES — Kenyan Shilling</option>
-                <option value="AED">AED — UAE Dirham</option>
                 <option value="JPY">JPY — Japanese Yen</option>
-                <option value="CHF">CHF — Swiss Franc</option>
+                <option value="INR">INR — Indian Rupee</option>
+                <option value="GBP">GBP — British Pound</option>
+                <option value="RUB">RUB — Russian Ruble</option>
+                <option value="CAD">CAD — Canadian Dollar</option>
+                <option value="BRL">BRL — Brazilian Real</option>
+                <option value="MXN">MXN — Mexican Peso</option>
+                <option value="KRW">KRW — South Korean Won</option>
+                <option value="AUD">AUD — Australian Dollar</option>
               </select>
             </div>
           </div>
@@ -215,6 +216,24 @@ document.querySelectorAll(".pw-toggle").forEach(function(btn){
     btn.setAttribute("aria-label",show?"Hide password":"Show password");
   });
 });
+</script>
+<script>
+(function(){
+  var country=document.getElementById("f-country");
+  var currency=document.getElementById("f-currency");
+  var countryCurrency={
+    "United States":"USD","China":"CNY","Germany":"EUR","Japan":"JPY",
+    "India":"INR","United Kingdom":"GBP","France":"EUR","Italy":"EUR",
+    "Russia":"RUB","Canada":"CAD","Brazil":"BRL","Spain":"EUR",
+    "Mexico":"MXN","South Korea":"KRW","Australia":"AUD"
+  };
+  if(country&&currency){
+    country.addEventListener("change",function(){
+      var preferred=countryCurrency[country.value];
+      if(preferred)currency.value=preferred;
+    });
+  }
+})();
 </script>
 </body>
           </html>
