@@ -548,7 +548,7 @@ html[data-theme="light"] [role="button"]:focus-visible{outline:2px solid #10a879
 if(typeof requireAuth==="function"){requireAuth();}
 var $=function(s,r){return (r||document).querySelector(s);};
 var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
-var state={depositWallets:{},page:"overview",user:(window.Api&&Api.user&&Api.user())||{},portfolio:null,transactions:[],wallets:[],walletConnectionStatus:"idle",traders:[],copies:[],plans:[],kyc:null,notifications:[],currency:"USD",loans:[],expanded:{trading:false}};
+var state={depositWallets:{},page:"overview",user:(window.Api&&Api.user&&Api.user())||{},portfolio:null,transactions:[],wallets:[],walletConnectionStatus:"idle",traders:[],copies:[],plans:[],kyc:null,notifications:[],currency:"USD",exchangeRate:1,loans:[],expanded:{trading:false}};
 var copyTraderDirectory=[{"id":"am-trades","display_name":"AM TRADES","followers":1054,"rating_count":889,"win_rate":85,"total_return":85,"equity":90,"minimum_investment":1500,"tier":"PRO","avatar_index":0,"source":"company screenshot"},{"id":"andy-invests","display_name":"Andy Invests","followers":4902,"rating_count":5,"win_rate":90,"total_return":90,"equity":90,"minimum_investment":5000,"tier":"PRO","avatar_index":1,"source":"company screenshot"},{"id":"armac","display_name":"Armac","followers":2002,"rating_count":85,"win_rate":80,"total_return":80,"equity":83,"minimum_investment":1200,"tier":"PRO","avatar_index":2,"source":"company screenshot"},{"id":"baron","display_name":"Baron","followers":454,"rating_count":96,"win_rate":85,"total_return":75,"equity":90,"minimum_investment":2500,"tier":"PRO","avatar_index":3,"source":"company screenshot"},{"id":"invest-with-charan","display_name":"Invest With Charan","followers":350,"rating_count":235,"win_rate":78,"total_return":90,"equity":60,"minimum_investment":1200,"tier":"PRO","avatar_index":4,"source":"company screenshot"},{"id":"investanswers","display_name":"InvestAnswers","followers":249,"rating_count":57,"win_rate":85,"total_return":80,"equity":90,"minimum_investment":3000,"tier":"PRO","avatar_index":5,"source":"company screenshot"},{"id":"itsmikepoarch","display_name":"ItsMikePoarch","followers":494,"rating_count":57,"win_rate":80,"total_return":80,"equity":80,"minimum_investment":2000,"tier":"PRO","avatar_index":6,"source":"company screenshot"},{"id":"mark-traders","display_name":"Mark Traders","followers":507,"rating_count":95,"win_rate":80,"total_return":85,"equity":90,"minimum_investment":4000,"tier":"PRO","avatar_index":7,"source":"company screenshot"},{"id":"money-vest","display_name":"Money vest","followers":517,"rating_count":766,"win_rate":90,"total_return":85,"equity":90,"minimum_investment":3000,"tier":"PRO","avatar_index":8,"source":"company screenshot"},{"id":"only-options-trades","display_name":"Only Options Trades","followers":3777,"rating_count":590,"win_rate":80,"total_return":90,"equity":87,"minimum_investment":1500,"tier":"PRO","avatar_index":9,"source":"company screenshot"},{"id":"paperprophet","display_name":"PaperProphet","followers":395,"rating_count":74,"win_rate":90,"total_return":80,"equity":85,"minimum_investment":3000,"tier":"PRO","avatar_index":10,"source":"company screenshot"},{"id":"pelo-swings","display_name":"Pelo Swings","followers":447,"rating_count":53,"win_rate":75,"total_return":80,"equity":80,"minimum_investment":1000,"tier":"MID","avatar_index":11,"source":"company screenshot"},{"id":"randyperez","display_name":"RandyPerez","followers":439,"rating_count":93,"win_rate":80,"total_return":80,"equity":90,"minimum_investment":3500,"tier":"PRO","avatar_index":12,"source":"company screenshot"},{"id":"stock-dads","display_name":"Stock Dads","followers":356,"rating_count":95,"win_rate":90,"total_return":80,"equity":90,"minimum_investment":1500,"tier":"PRO","avatar_index":13,"source":"company screenshot"},{"id":"stock-level-university","display_name":"Stock Level University","followers":295,"rating_count":59,"win_rate":80,"total_return":78,"equity":90,"minimum_investment":1500,"tier":"PRO","avatar_index":14,"source":"company screenshot"},{"id":"tt-trades","display_name":"TT Trades","followers":1055,"rating_count":509,"win_rate":80,"total_return":80,"equity":90,"minimum_investment":1500,"tier":"PRO","avatar_index":15,"source":"company screenshot"}];
 state.traders=copyTraderDirectory;
 var meta={overview:["Overview","Dashboard"],portfolio:["Portfolio","Holdings & performance"],wallet:["Wallets","Link wallet"],copy:["Trading","Copy trading"],crypto:["Markets","Crypto trading"],"stock-mkt":["Markets","Stock market"],fund:["Wallet & funds","Fund account"],withdraw:["Wallet & funds","Withdraw funds"],history:["Finance","Account statement"],settings:["Account","Account settings"],"plans-page":["Investments","Investment plans"],services:["Plans & services","Services"],loans:["Credit","Loan application"],"loan-history":["Credit","Loan history"],signals:["Premium","Signals"],refer:["Rewards","Refer & earn"],affiliate:["Rewards","Affiliate program"],staking:["Markets","Staking"],trading:["Markets","Trading"],returns:["Portfolio","Performance history"]};
@@ -556,7 +556,10 @@ function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){retur
 function fullName(u){return u.full_name||u.username||(u.email||"").split("@")[0]||"Account";}
 function greetingName(){var u=state.user||{};var name=String(u.username||"").trim();if(name)return name;var email=String(u.email||"").trim();if(email&&email.indexOf("@")>0)return email.split("@")[0];try{var token=Api&&Api.token&&Api.token();if(token){var payload=JSON.parse(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));var subject=String(payload.sub||"");if(subject.indexOf("@")>0)return subject.split("@")[0];}}catch(e){console.warn("Could not resolve dashboard greeting from session token:",e);}return fullName(u);}
 function initials(s){var p=String(s||"F").trim().split(/\s+/);return p.length>1?(p[0][0]+p[1][0]).toUpperCase():p[0].slice(0,2).toUpperCase();}
-function money(n){var v=Number(n);if(!Number.isFinite(v))return "—";return (state.currency==="EUR"?"€":"$")+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});}
+var currencyLocales={USD:"en-US",EUR:"en-IE",GBP:"en-GB",NGN:"en-NG",INR:"en-IN",CAD:"en-CA",AUD:"en-AU",ZAR:"en-ZA",GHS:"en-GH",KES:"en-KE",AED:"en-AE",JPY:"ja-JP",CHF:"de-CH"};
+function fmtMoney(n,maximumFractionDigits){var v=Number(n);if(!Number.isFinite(v))return "—";var currency=String(state.currency||"USD").toUpperCase();var locale=currencyLocales[currency]||"en-US";var options={style:"currency",currency:currency};if(Number.isFinite(maximumFractionDigits)){options.minimumFractionDigits=2;options.maximumFractionDigits=Math.max(2,Math.min(8,maximumFractionDigits));}try{return new Intl.NumberFormat(locale,options).format(v*Number(state.exchangeRate||1));}catch(e){return new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(v);}}
+function money(n,maximumFractionDigits){return fmtMoney(n,maximumFractionDigits);}
+async function loadExchangeRate(){var preferred=String(state.user.currency||state.currency||"USD").toUpperCase();state.currency=preferred;if(preferred==="USD"){state.exchangeRate=1;return;}try{var response=await fetch("https://open.er-api.com/v6/latest/USD",{cache:"no-store"});if(!response.ok)throw new Error("Exchange-rate request failed");var payload=await response.json();var rate=Number(payload&&payload.rates&&payload.rates[preferred]);if(payload.result!=="success"||!Number.isFinite(rate)||rate<=0)throw new Error("Exchange rate unavailable for "+preferred);state.exchangeRate=rate;}catch(error){console.warn("Currency conversion unavailable; keeping USD display:",error);state.currency="USD";state.exchangeRate=1;toast("Live exchange rates are unavailable. Values are temporarily shown in USD.");}}
 function zeroPlan(){return !state.user.plan_id&&!state.user.plan;}
 function acct(){return state.portfolio&&state.portfolio.account||{};}
 function rawBalance(){var a=acct();var n=a.available_balance??a.cash_balance??a.balance??a.cash??state.user.cash_balance;return Number(n||0);}
@@ -1016,7 +1019,7 @@ async function fetchStockPrices(){
     changeCell.title="The backend could not retrieve this quote";
     return;
    }
-   priceCell.textContent="$"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+   priceCell.textContent=fmtMoney(price);
    changeCell.textContent=(change>0?"+":"")+change.toFixed(2)+"%";
    changeCell.classList.toggle("positive",change>=0);
    changeCell.classList.toggle("negative",change<0);
@@ -1141,7 +1144,7 @@ async function openStockTradeModal(symbol,options){
  $("#trade-modal-title").textContent=(action==="sell"?"Sell ":"Trade ")+ticker;
  $("#trade-modal-symbol").textContent=ticker;
  $("#trade-modal-company").textContent=stock.name;
- $("#trade-modal-price").textContent="$"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+ $("#trade-modal-price").textContent=fmtMoney(price);
  $("#trade-modal-balance").textContent=money(rawBalance());
  $("#trade-usd-amount").value="";
  $("#trade-usd-amount").max=action==="sell"&&maxShares>0?String(maxShares):"";
@@ -1260,7 +1263,7 @@ var cryptoMarketAssets=[{symbol:"BTC",name:"Bitcoin",id:"bitcoin",tv:"BINANCE:BT
 var cryptoMarketQuotes={BTC:{price:46483.35,change:0},ETH:{price:2500,change:0},SOL:{price:100,change:0},BNB:{price:600,change:0},XRP:{price:0.55,change:0},ADA:{price:0.45,change:0},DOGE:{price:0.15,change:0}},cryptoMarketUpdatedAt=0,cryptoMarketLoading=false,activeCryptoSymbol="BINANCE:BTCUSDT";
 let currentCryptoPrice=46483.35;
 var cryptoOrderState={symbol:"BTC",action:"buy",orderType:"market",busy:false};
-function cryptoPriceText(value){var n=Number(value);if(!Number.isFinite(n)||n<=0)return "—";return "$"+n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:n>=100?2:n>=1?4:8});}
+function cryptoPriceText(value){var n=Number(value);if(!Number.isFinite(n)||n<=0)return "—";return fmtMoney(n,n>=100?2:n>=1?4:8);}
 function cryptoHoldingQuantity(symbol){var rows=state.portfolio&&Array.isArray(state.portfolio.crypto_positions)?state.portfolio.crypto_positions:[];var row=rows.find(function(item){return String(item.symbol||"").toUpperCase()===String(symbol||"").toUpperCase();});return Number(row&&(row.quantity??row.qty)||0);}
 function cryptoOrderBookHTML(){
  var quote=cryptoMarketQuotes[cryptoOrderState.symbol]||{},price=Number(quote.price)||Number(currentCryptoPrice)||46483.35;
@@ -1406,7 +1409,7 @@ async function refreshCryptoMarketPrices(){
  finally{
   cryptoMarketAssets.forEach(function(a){
    var q=cryptoMarketQuotes[a.symbol],price=$('[data-crypto-price="'+a.symbol+'"]'),change=$('[data-crypto-change="'+a.symbol+'"]');
-   if(price)price.textContent=q?"$"+Number(q.price).toLocaleString("en-US",{maximumFractionDigits:Number(q.price)<1?6:2}):"Unavailable";
+   if(price)price.textContent=q?fmtMoney(Number(q.price),Number(q.price)<1?6:2):"Unavailable";
    if(change){var n=q&&Number(q.change);change.textContent=Number.isFinite(n)?(n>0?"+":"")+n.toFixed(2)+"%":"—";change.className="mono "+(Number.isFinite(n)?(n>=0?"positive":"negative"):"");}
   });
   var selected=cryptoMarketQuotes[cryptoOrderState.symbol];
@@ -1569,6 +1572,7 @@ if(results[2].status==="fulfilled")state.wallets=Array.isArray(results[2].value)
 if(results[3].status==="fulfilled")state.transactions=Array.isArray(results[3].value)?results[3].value:[];
 if(results[4].status==="fulfilled")state.loans=Array.isArray(results[4].value)?results[4].value:[];
 }catch(e){console.error("Dashboard data load:",e);}
+await loadExchangeRate();
 renderSafely("user profile",syncUser);
 renderSafely("balances",syncBalances);
 renderSafely("overview",loadOverview);
