@@ -70,6 +70,51 @@
 
         <div class="field-row">
           <div class="field">
+            <label for="f-country">Country</label>
+            <div class="input-icon">
+              <select id="f-country" required>
+                <option value="">Select your country</option>
+                <option value="United States">United States</option>
+                <option value="United Kingdom">United Kingdom</option>
+                <option value="Nigeria">Nigeria</option>
+                <option value="India">India</option>
+                <option value="Germany">Germany</option>
+                <option value="France">France</option>
+                <option value="Canada">Canada</option>
+                <option value="Australia">Australia</option>
+                <option value="South Africa">South Africa</option>
+                <option value="Ghana">Ghana</option>
+                <option value="Kenya">Kenya</option>
+                <option value="United Arab Emirates">United Arab Emirates</option>
+                <option value="Japan">Japan</option>
+                <option value="Switzerland">Switzerland</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="f-currency">Preferred Currency</label>
+            <div class="input-icon">
+              <select id="f-currency" required>
+                <option value="USD">USD — US Dollar</option>
+                <option value="EUR">EUR — Euro</option>
+                <option value="GBP">GBP — British Pound</option>
+                <option value="NGN">NGN — Nigerian Naira</option>
+                <option value="INR">INR — Indian Rupee</option>
+                <option value="CAD">CAD — Canadian Dollar</option>
+                <option value="AUD">AUD — Australian Dollar</option>
+                <option value="ZAR">ZAR — South African Rand</option>
+                <option value="GHS">GHS — Ghanaian Cedi</option>
+                <option value="KES">KES — Kenyan Shilling</option>
+                <option value="AED">AED — UAE Dirham</option>
+                <option value="JPY">JPY — Japanese Yen</option>
+                <option value="CHF">CHF — Swiss Franc</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
             <label for="f-password">Password</label>
             <div class="input-icon has-toggle">
               <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -141,6 +186,8 @@ document.getElementById("signup-form").addEventListener("submit", async function
         email: document.getElementById("f-email").value,
         password: pw,
         confirm_password: confirm,
+        country: document.getElementById("f-country").value,
+        currency: document.getElementById("f-currency").value,
       }),
     });
     
