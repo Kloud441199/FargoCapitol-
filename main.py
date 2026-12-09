@@ -50,6 +50,8 @@ class User(Base):
     username = Column(String, index=True)
     full_name = Column(String)
     hashed_password = Column(String)
+    country = Column(String(100), nullable=False, default="United States")
+    currency = Column(String(3), nullable=False, default="USD")
     role = Column(String, default="user")
     balance = Column(Float, default=0.0)
     last_login_ip = Column(INET)
@@ -391,6 +393,12 @@ with engine.begin() as connection:
     connection.exec_driver_sql(
         "ALTER TABLE deposit_submissions ADD COLUMN IF NOT EXISTS receiving_address VARCHAR(255)"
     )
+    connection.exec_driver_sql(
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS country VARCHAR(100) NOT NULL DEFAULT 'United States'"
+    )
+    connection.exec_driver_sql(
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'USD'"
+    )
 
 # --- 3. SECURITY SETUP ---
 SECRET_KEY = os.getenv("JWT_SECRET")
@@ -421,6 +429,8 @@ class UserSignup(BaseModel):
     username: str
     password: str
     full_name: str
+    country: str = Field(..., min_length=2, max_length=100)
+    currency: str = Field(..., min_length=3, max_length=3)
 
 class UserLogin(BaseModel):
     identifier: str
@@ -551,6 +561,14 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
     if not username or not username.replace("_", "").replace("-", "").isalnum():
         raise HTTPException(status_code=400, detail="Username may contain only letters, numbers, underscores, and hyphens")
 
+    country = user.country.strip()
+    currency = user.currency.strip().upper()
+    supported_currencies = {"USD", "EUR", "GBP", "NGN", "INR", "CAD", "AUD", "ZAR", "GHS", "KES", "AED", "JPY", "CHF"}
+    if len(country) < 2:
+        raise HTTPException(status_code=400, detail="Please select your country")
+    if currency not in supported_currencies:
+        raise HTTPException(status_code=400, detail="Unsupported preferred currency")
+
     existing = db.query(User).filter(
         or_(func.lower(User.email) == email, func.lower(User.username) == username)
     ).first()
@@ -564,6 +582,8 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
         username=username,
         full_name=user.full_name.strip(),
         hashed_password=get_password_hash(user.password),
+        country=country,
+        currency=currency,
         role="user"
     )
     db.add(new_user)
@@ -584,6 +604,8 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
             "email": new_user.email,
             "username": new_user.username,
             "full_name": new_user.full_name,
+            "country": new_user.country,
+            "currency": new_user.currency,
             "role": new_user.role,
             "cash_balance": new_user.balance
         }
@@ -884,6 +906,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         "email": user.email,
         "username": user.username,
         "full_name": user.full_name,
+        "country": user.country or "United States",
+        "currency": user.currency or "USD",
         "role": user.role or "user",
         "cash_balance": float(user.balance or 0),
         "balance": float(user.balance or 0),
