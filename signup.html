@@ -13,6 +13,104 @@
 <link rel="stylesheet" href="/css/styles.css">
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <style>
+/* Signup page: open, spacious layout that blends into the auth background. */
+.auth-shell.signup-shell{
+  width:min(100% - 36px, 620px);
+  max-width:620px;
+  margin:0 auto;
+  padding:34px 0 42px;
+}
+.signup-shell .brand-badge{
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  margin:0 auto 24px;
+  width:100%;
+}
+.signup-shell .brand-badge img{
+  display:block;
+  width:260px;
+  max-width:78vw;
+  height:auto;
+  margin:0 auto;
+  object-fit:contain;
+}
+.signup-card{
+  width:100%;
+  max-width:620px !important;
+  margin:0 auto;
+  padding:8px 28px 24px !important;
+  background:transparent !important;
+  border:0 !important;
+  border-radius:0 !important;
+  box-shadow:none !important;
+  backdrop-filter:none !important;
+  -webkit-backdrop-filter:none !important;
+}
+.signup-card h1{
+  text-align:center;
+  margin-bottom:8px;
+}
+.signup-card > #panel-signup > .sub{
+  text-align:center;
+  margin:0 0 28px;
+}
+.signup-card .field-row{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:20px;
+  margin-bottom:4px;
+}
+.signup-card .field{
+  min-width:0;
+  margin-bottom:19px;
+}
+.signup-card .field label{
+  display:block;
+  margin-bottom:9px;
+}
+.signup-card .input-icon,
+.signup-card .field input,
+.signup-card .field select{
+  width:100%;
+  box-sizing:border-box;
+}
+.signup-card .field input,
+.signup-card .field select{
+  min-height:52px;
+}
+.signup-card .cf-field{
+  width:100%;
+  margin:8px 0 20px;
+  min-height:66px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.signup-card .cf-turnstile{
+  width:100%;
+  min-height:65px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.signup-card .cf-turnstile iframe{
+  max-width:100%;
+}
+.signup-card .form-row-between{
+  margin-top:4px !important;
+}
+.signup-card #signup-submit{
+  margin-top:20px !important;
+  min-height:52px;
+}
+.signup-card .auth-footer{
+  margin-top:25px;
+  text-align:center;
+}
+.signup-card .error-box{
+  margin-bottom:18px;
+}
 .input-icon.has-toggle input{padding-right:46px}
 .pw-toggle{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:transparent;border:0;color:var(--text-dimmer);cursor:pointer;border-radius:8px;padding:0}
 .pw-toggle:hover{color:var(--gold-bright);background:rgba(255,255,255,.05)}
@@ -20,6 +118,14 @@
 .pw-toggle .icon-eye-off{display:none}
 .pw-toggle.revealed .icon-eye{display:none}
 .pw-toggle.revealed .icon-eye-off{display:block}
+@media(max-width:620px){
+  .auth-shell.signup-shell{width:min(100% - 28px,520px);padding:24px 0 34px}
+  .signup-card{padding:4px 0 20px !important}
+  .signup-card .field-row{grid-template-columns:1fr;gap:0}
+  .signup-card .field{margin-bottom:17px}
+  .signup-shell .brand-badge{margin-bottom:18px}
+  .signup-shell .brand-badge img{width:220px}
+}
 </style>
 </head>
 <body>
@@ -31,12 +137,12 @@
   <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
 </button>
 
-<div class="auth-shell">
+<div class="auth-shell signup-shell">
   <div class="brand-badge">
-    <img src="/wsc-logo.png" alt="Fargo Capitol" style="width: 280px; max-width: 100%; height: auto; margin: 0 auto 20px; display: block;">
+    <img src="/wsc-logo.png" alt="Fargo Capitol">
   </div>
 
-  <div class="auth-card login-card" style="max-width: 560px;">
+  <div class="auth-card login-card signup-card">
     <div id="panel-signup">
       <h1>Create Account</h1>
       <p class="sub">Join Fargo Capitol today.</p>
@@ -139,7 +245,7 @@
           </div>
         </div>
 
-        <div class="field" style="margin-top:18px;"><div class="cf-turnstile" data-sitekey="0x4AAAAAAGn85ffrob8nrVoW" data-theme="auto" data-size="normal"></div></div>
+        <div class="field cf-field"><div class="cf-turnstile" data-sitekey="0x4AAAAAAGn85ffrob8nrVoW" data-theme="auto" data-size="normal"></div></div>
         <div class="form-row-between" style="margin-top: 10px;">
           <label class="check">
             <input type="checkbox" id="f-agree" required>
