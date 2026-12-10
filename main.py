@@ -1133,6 +1133,7 @@ def get_affiliate_tree(user: dict = Depends(get_current_user), db: Session = Dep
         "tree": tree,
         "member_count": len(all_ids) - 1,
         "total_earnings": total_earnings,
+        "root_total_deposited": float(deposits.get(root_id, 0) or 0),
     }
 
 
