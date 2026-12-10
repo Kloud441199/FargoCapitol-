@@ -421,6 +421,24 @@ with engine.begin() as connection:
     connection.exec_driver_sql(
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'USD'"
     )
+    connection.exec_driver_sql(
+        """
+        DO $referral_codes$
+        DECLARE
+            account_row record;
+            candidate_code text;
+        BEGIN
+            FOR account_row IN SELECT id FROM users WHERE referral_code IS NULL LOOP
+                LOOP
+                    candidate_code := upper(substr(md5(random()::text || clock_timestamp()::text || account_row.id::text), 1, 8));
+                    EXIT WHEN NOT EXISTS (SELECT 1 FROM users WHERE referral_code = candidate_code);
+                END LOOP;
+                UPDATE users SET referral_code = candidate_code WHERE id = account_row.id;
+            END LOOP;
+        END;
+        $referral_codes$;
+        """
+    )
 
 # --- 3. SECURITY SETUP ---
 SECRET_KEY = os.getenv("JWT_SECRET")
@@ -693,7 +711,7 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
         ).with_for_update().first()
         if not referrer:
             raise HTTPException(status_code=400, detail="That referral code was not found.")
-        if func.lower(referrer.email) == email:
+        if (referrer.email or "").strip().lower() == email:
             raise HTTPException(status_code=400, detail="You cannot refer your own account.")
 
     try:
