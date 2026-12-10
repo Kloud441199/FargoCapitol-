@@ -377,12 +377,12 @@
     font-weight: 600;
     letter-spacing: 0.03em;
     color: #fff;
-    background: linear-gradient(180deg, #5b9aff, #2f6bff);
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: linear-gradient(180deg, var(--tick-up), var(--tick-up));
+    border: 1px solid var(--line);
     border-radius: 12px;
     text-decoration: none;
     cursor: pointer;
-    box-shadow: 0 6px 18px rgba(47, 107, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    box-shadow: 0 6px 18px rgba(49, 196, 141, 0.22);
     transition: filter 0.2s, transform 0.15s, box-shadow 0.2s;
   }
   .kyc-skip-row a::after {
@@ -394,7 +394,7 @@
   .kyc-skip-row a:hover {
     filter: brightness(1.08);
     transform: translateY(-1px);
-    box-shadow: 0 8px 22px rgba(47, 107, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    box-shadow: 0 8px 22px rgba(49, 196, 141, 0.3);
     text-decoration: none;
     color: #fff;
   }
