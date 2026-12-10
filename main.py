@@ -440,7 +440,8 @@ with engine.begin() as connection:
                         floor(random() * 36)::int + 1, 1), '')
                     INTO candidate_code
                     FROM generate_series(1, 7);
-                    EXIT WHEN NOT EXISTS (SELECT 1 FROM users WHERE referral_code = candidate_code);
+                    EXIT WHEN candidate_code ~ '[A-Z]' AND candidate_code ~ '[0-9]'
+                        AND NOT EXISTS (SELECT 1 FROM users WHERE referral_code = candidate_code);
                 END LOOP;
                 UPDATE users SET referral_code = candidate_code WHERE id = account_row.id;
             END LOOP;
@@ -606,9 +607,11 @@ REFERRAL_BONUS_USD = Decimal("10.00")
 
 def generate_referral_code(db):
     alphabet = string.ascii_uppercase + string.digits
-    for _ in range(30):
+    for _ in range(100):
         code = "".join(secrets.choice(alphabet) for _ in range(7))
-        if not db.query(User.id).filter(User.referral_code == code).first():
+        if (any(ch.isalpha() for ch in code)
+                and any(ch.isdigit() for ch in code)
+                and not db.query(User.id).filter(User.referral_code == code).first()):
             return code
     raise RuntimeError("Could not allocate a unique referral code.")
 
