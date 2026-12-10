@@ -428,9 +428,18 @@ with engine.begin() as connection:
             account_row record;
             candidate_code text;
         BEGIN
-            FOR account_row IN SELECT id FROM users WHERE referral_code IS NULL LOOP
+            FOR account_row IN
+                SELECT id FROM users
+                WHERE referral_code IS NULL
+                   OR length(referral_code) <> 7
+                   OR referral_code !~ '[A-Z]'
+                   OR referral_code !~ '[0-9]'
+            LOOP
                 LOOP
-                    candidate_code := upper(substr(md5(random()::text || clock_timestamp()::text || account_row.id::text), 1, 8));
+                    SELECT string_agg(substr('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+                        floor(random() * 36)::int + 1, 1), '')
+                    INTO candidate_code
+                    FROM generate_series(1, 7);
                     EXIT WHEN NOT EXISTS (SELECT 1 FROM users WHERE referral_code = candidate_code);
                 END LOOP;
                 UPDATE users SET referral_code = candidate_code WHERE id = account_row.id;
@@ -473,7 +482,7 @@ class UserSignup(BaseModel):
     country: str = Field(..., min_length=2, max_length=100)
     currency: str = Field(..., min_length=3, max_length=3)
     turnstile_token: str = Field(..., min_length=1, max_length=4096)
-    referral_code_input: str | None = Field(None, min_length=8, max_length=8)
+    referral_code_input: str | None = Field(None, min_length=7, max_length=7)
 
 class UserLogin(BaseModel):
     identifier: str
@@ -598,7 +607,7 @@ REFERRAL_BONUS_USD = Decimal("10.00")
 def generate_referral_code(db):
     alphabet = string.ascii_uppercase + string.digits
     for _ in range(30):
-        code = "".join(secrets.choice(alphabet) for _ in range(8))
+        code = "".join(secrets.choice(alphabet) for _ in range(7))
         if not db.query(User.id).filter(User.referral_code == code).first():
             return code
     raise RuntimeError("Could not allocate a unique referral code.")
@@ -704,8 +713,8 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
     referrer = None
     referral_input = (user.referral_code_input or "").strip().upper()
     if referral_input:
-        if len(referral_input) != 8 or not referral_input.isalnum():
-            raise HTTPException(status_code=400, detail="Enter a valid 8-character referral code.")
+        if len(referral_input) != 7 or not referral_input.isalnum() or not any(ch.isalpha() for ch in referral_input) or not any(ch.isdigit() for ch in referral_input):
+            raise HTTPException(status_code=400, detail="Enter a valid 7-character referral code containing letters and numbers.")
         referrer = db.query(User).filter(
             func.upper(User.referral_code) == referral_input
         ).with_for_update().first()
