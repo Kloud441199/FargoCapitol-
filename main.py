@@ -67,6 +67,7 @@ class User(Base):
     last_login_ip_latitude = Column(Float)
     last_login_ip_longitude = Column(Float)
     last_login_at = Column(DateTime(timezone=True))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=True)
 
 
 class UserBalanceAudit(Base):
@@ -1077,6 +1078,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         "referral_code": user.referral_code,
         "referred_by_id": user.referred_by_id,
         "referral_bonus_paid": bool(user.referral_bonus_paid),
+        "created_at": user.created_at.isoformat() if user.created_at else None,
         "role": user.role or "user",
         "cash_balance": float(user.balance or 0),
         "balance": float(user.balance or 0),
