@@ -927,11 +927,13 @@ $("#page-loan-history").innerHTML=pageHeading("Loan history","Track the applicat
 }
 function renderSettings(){
  var code=String(state.user.referral_code||"");
+ var createdAt=state.user.created_at?new Date(state.user.created_at):null;
+ var memberSince=createdAt&&!Number.isNaN(createdAt.getTime())?createdAt.toLocaleDateString(undefined,{month:"long",year:"numeric"}):"Active Account";
  $("#page-settings").innerHTML=pageHeading("Account settings","Your account details")+
  '<div class="form-card"><div class="field"><label>Full name</label><input readonly value="'+esc(fullName(state.user))+'"></div>'+
  '<div class="field"><label>Email</label><input readonly value="'+esc(state.user.email||"")+'"></div>'+
  '<div class="field"><label>Username</label><input readonly value="'+esc(state.user.username||"—")+'"></div>'+
- '<div class="field"><label>Account role</label><input readonly value="'+esc(state.user.role||"user")+'"></div>'+
+ '<div class="field"><label>Member Since</label><input readonly value="'+esc(memberSince)+'"></div>'+
  '<div class="section-card referral-code-settings"><div class="sc-head"><h3>Your referral code</h3></div><p class="muted">Share this code with someone creating a Fargo Capitol account.</p><div class="refer-box"><input id="settings-referral-code" readonly value="'+esc(code)+'"><button type="button" class="btn btn-solid" id="settings-copy-code">Copy Code</button></div></div>'+
  '<p class="muted">For security, profile changes are managed through the account support process.</p><div style="margin-top:18px;"><h3 style="margin-bottom:8px;">Identity verification</h3><p class="muted" style="margin-bottom:12px;">Complete your KYC information to submit your account for verification.</p><a href="/kyc.html" class="btn btn-solid">Update KYC</a></div></div>';
  var copy=$("#settings-copy-code");
@@ -1706,8 +1708,9 @@ $("#notif-mark-all").addEventListener("click",async function(){var button=$("#no
 document.addEventListener("click",handleStockMarketClick);
 document.addEventListener("DOMContentLoaded",function(){});
 
-try{history.replaceState({fargoDashboard:true,fargoPage:state.page},"",location.pathname+location.search);}catch(e){}
-window.addEventListener("popstate",function(event){var notificationOpen=$("#notif-panel").classList.contains("open"),profileOpen=$("#profile-panel").classList.contains("open"),sidebarOpen=$("#dash-sidebar").classList.contains("open");if(notificationOpen||profileOpen||sidebarOpen){$("#notif-panel").classList.remove("open");$("#profile-panel").classList.remove("open");closeSidebar();try{history.pushState({fargoDashboard:true,fargoPage:state.page},"",location.pathname+location.search);}catch(e){}return;}var target=event.state&&event.state.fargoDashboard?event.state.fargoPage:"overview";setPage(target,{fromPop:true});});
+try{var currentHistoryState=history.state||{};history.replaceState(Object.assign({},currentHistoryState,{fargoDashboard:true,fargoPage:state.page}),"",location.pathname+location.search);}catch(e){}
+window.addEventListener("popstate",function(event){var notificationOpen=$("#notif-panel").classList.contains("open"),profileOpen=$("#profile-panel").classList.contains("open"),sidebarOpen=$("#dash-sidebar").classList.contains("open");if(notificationOpen||profileOpen||sidebarOpen){$("#notif-panel").classList.remove("open");$("#profile-panel").classList.remove("open");closeSidebar();return;}if(event.state&&event.state.fargoDashboard&&event.state.fargoPage){setPage(event.state.fargoPage,{fromPop:true});}});
+window.addEventListener("pageshow",function(event){if(event.persisted){var saved=history.state;if(saved&&saved.fargoDashboard&&saved.fargoPage&&saved.fargoPage!==state.page)setPage(saved.fargoPage,{fromPop:true});}});
 loadAll();
 async function submitLoanApplication(e) {
   if (e) e.preventDefault();
