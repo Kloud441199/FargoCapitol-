@@ -21,6 +21,8 @@ import ipaddress
 import json
 import urllib.parse
 import os
+import secrets
+import string
 
 # --- 1. SETUP DATABASE ---
 # DATABASE_URL must be configured in the hosting provider's environment.
@@ -55,6 +57,9 @@ class User(Base):
     currency = Column(String(3), nullable=False, default="USD")
     role = Column(String, default="user")
     balance = Column(Float, default=0.0)
+    referral_code = Column(String(8), unique=True, index=True)
+    referred_by_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    referral_bonus_paid = Column(Boolean, nullable=False, default=False, server_default="false")
     last_login_ip = Column(INET)
     last_login_city = Column(String)
     last_login_region = Column(String)
@@ -103,6 +108,22 @@ class Notification(Base):
     title = Column(String(160), nullable=False)
     body = Column(String(1000), nullable=False)
     read = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ReferralTransaction(Base):
+    __tablename__ = "referral_transactions"
+    __table_args__ = (
+        UniqueConstraint("referred_user_id", "bonus_type", name="uq_referral_reward_per_type"),
+    )
+    id = Column(BigInteger, primary_key=True, index=True)
+    referrer_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    referred_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    bonus_type = Column(String(32), nullable=False)
+    amount = Column(Numeric(14, 2), nullable=False)
+    balance_before = Column(Numeric(14, 2), nullable=False)
+    balance_after = Column(Numeric(14, 2), nullable=False)
+    description = Column(String(255), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -434,6 +455,7 @@ class UserSignup(BaseModel):
     country: str = Field(..., min_length=2, max_length=100)
     currency: str = Field(..., min_length=3, max_length=3)
     turnstile_token: str = Field(..., min_length=1, max_length=4096)
+    referral_code_input: str | None = Field(None, min_length=8, max_length=8)
 
 class UserLogin(BaseModel):
     identifier: str
@@ -552,6 +574,67 @@ def create_notification(db, user_id, title, body, kind="account"):
     db.add(Notification(user_id=user_id, kind=kind, title=title, body=body, read=False))
 
 
+REFERRAL_BONUS_USD = Decimal("10.00")
+
+
+def generate_referral_code(db):
+    alphabet = string.ascii_uppercase + string.digits
+    for _ in range(30):
+        code = "".join(secrets.choice(alphabet) for _ in range(8))
+        if not db.query(User.id).filter(User.referral_code == code).first():
+            return code
+    raise RuntimeError("Could not allocate a unique referral code.")
+
+
+def credit_referrer_bonus(db, referred_user, bonus_type):
+    """Credit a referral reward inside the caller's transaction; never commit here."""
+    if not referred_user.referred_by_id:
+        return False
+    if bonus_type == "deposit" and referred_user.referral_bonus_paid:
+        return False
+    if bonus_type not in ("signup", "deposit"):
+        raise ValueError("Unsupported referral reward type.")
+
+    referrer = db.query(User).filter(
+        User.id == referred_user.referred_by_id
+    ).with_for_update().first()
+    if not referrer:
+        return False
+
+    existing = db.query(ReferralTransaction.id).filter(
+        ReferralTransaction.referred_user_id == referred_user.id,
+        ReferralTransaction.bonus_type == bonus_type
+    ).first()
+    if existing:
+        if bonus_type == "deposit":
+            referred_user.referral_bonus_paid = True
+        return False
+
+    before = Decimal(str(referrer.balance or 0)).quantize(Decimal("0.01"))
+    after = (before + REFERRAL_BONUS_USD).quantize(Decimal("0.01"))
+    referrer.balance = float(after)
+    description = "Referral Signup Bonus" if bonus_type == "signup" else "Referral Deposit Bonus"
+    db.add(ReferralTransaction(
+        referrer_user_id=referrer.id,
+        referred_user_id=referred_user.id,
+        bonus_type=bonus_type,
+        amount=REFERRAL_BONUS_USD,
+        balance_before=before,
+        balance_after=after,
+        description=description
+    ))
+    if bonus_type == "deposit":
+        referred_user.referral_bonus_paid = True
+    create_notification(
+        db, referrer.id, description,
+        "$10.00 has been added to your balance because " +
+        (referred_user.username or "a referred user") +
+        (" joined using your referral code." if bonus_type == "signup" else " completed a qualifying deposit or plan purchase."),
+        "referral"
+    )
+    return True
+
+
 # --- 6. API ROUTES ---
 def verify_turnstile(token: str):
     if not TURNSTILE_SECRET_KEY:
@@ -600,18 +683,47 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
             raise HTTPException(status_code=400, detail="Email already registered")
         raise HTTPException(status_code=400, detail="Username already taken")
 
-    new_user = User(
-        email=email,
-        username=username,
-        full_name=user.full_name.strip(),
-        hashed_password=get_password_hash(user.password),
-        country=country,
-        currency=currency,
-        role="user"
-    )
-    db.add(new_user)
-    db.commit()
-    db.refresh(new_user)
+    referrer = None
+    referral_input = (user.referral_code_input or "").strip().upper()
+    if referral_input:
+        if len(referral_input) != 8 or not referral_input.isalnum():
+            raise HTTPException(status_code=400, detail="Enter a valid 8-character referral code.")
+        referrer = db.query(User).filter(
+            func.upper(User.referral_code) == referral_input
+        ).with_for_update().first()
+        if not referrer:
+            raise HTTPException(status_code=400, detail="That referral code was not found.")
+        if func.lower(referrer.email) == email:
+            raise HTTPException(status_code=400, detail="You cannot refer your own account.")
+
+    try:
+        new_user = User(
+            email=email,
+            username=username,
+            full_name=user.full_name.strip(),
+            hashed_password=get_password_hash(user.password),
+            country=country,
+            currency=currency,
+            referral_code=generate_referral_code(db),
+            referred_by_id=referrer.id if referrer else None,
+            referral_bonus_paid=False,
+            role="user"
+        )
+        db.add(new_user)
+        db.flush()
+        if referrer:
+            credit_referrer_bonus(db, new_user, "signup")
+        db.commit()
+        db.refresh(new_user)
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Could not create the account due to a referral-code conflict. Please try again.")
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not complete signup. No account or referral reward was saved.")
 
     token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     token = jwt.encode(
@@ -629,6 +741,7 @@ def signup(user: UserSignup, db: Session = Depends(get_db)):
             "full_name": new_user.full_name,
             "country": new_user.country,
             "currency": new_user.currency,
+            "referral_code": new_user.referral_code,
             "role": new_user.role,
             "cash_balance": new_user.balance
         }
@@ -931,6 +1044,9 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         "full_name": user.full_name,
         "country": user.country or "United States",
         "currency": user.currency or "USD",
+        "referral_code": user.referral_code,
+        "referred_by_id": user.referred_by_id,
+        "referral_bonus_paid": bool(user.referral_bonus_paid),
         "role": user.role or "user",
         "cash_balance": float(user.balance or 0),
         "balance": float(user.balance or 0),
@@ -1820,7 +1936,19 @@ def list_transactions(user: dict = Depends(get_current_user), db: Session = Depe
         "status": row.status, "reference": "CRYPTO-" + str(row.id),
         "created_at": row.created_at.isoformat() if row.created_at else None,
     } for row in crypto_rows]
-    return sorted(funding_items + stock_items + crypto_items, key=lambda item: item.get("created_at") or "", reverse=True)
+    referral_rows = db.query(ReferralTransaction).filter(
+        ReferralTransaction.referrer_user_id == user["id"]
+    ).order_by(ReferralTransaction.created_at.desc(), ReferralTransaction.id.desc()).limit(200).all()
+    referral_items = [{
+        "id": row.id,
+        "type": row.description,
+        "kind": "referral_" + row.bonus_type,
+        "amount_usd": float(row.amount),
+        "status": "completed",
+        "reference": "REF-" + str(row.id),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in referral_rows]
+    return sorted(funding_items + stock_items + crypto_items + referral_items, key=lambda item: item.get("created_at") or "", reverse=True)
 
 
 # --- SERVICES / PLAN ALLOCATION ---
@@ -2053,6 +2181,7 @@ def activate_service_plan(payload: ServicePlanActivationInput, user: dict = Depe
         create_notification(db, user["id"], "Plan activated",
             payload.plan_name + " plan is active for " + str(days) + " days. Its scheduled expiry is " +
             plan.expires_at.strftime("%Y-%m-%d %H:%M UTC") + ".", "service")
+        credit_referrer_bonus(db, account, "deposit")
         db.commit()
         db.refresh(plan)
         return {"success": True, "plan": service_plan_dict(plan), "available_balance": float(account.balance)}
@@ -2387,6 +2516,7 @@ def review_admin_deposit(deposit_id: int, payload: DepositReviewInput,
                 "Your deposit of $" + format(credit, ",.2f") + " " + row.crypto +
                 " has been approved and credited to your account.", "deposit"
             )
+            credit_referrer_bonus(db, account, "deposit")
         else:
             credit = 0.0
             new_balance = round(float(account.balance or 0), 2)
