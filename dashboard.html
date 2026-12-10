@@ -1709,7 +1709,7 @@ document.addEventListener("click",handleStockMarketClick);
 document.addEventListener("DOMContentLoaded",function(){});
 
 try{var currentHistoryState=history.state||{};history.replaceState(Object.assign({},currentHistoryState,{fargoDashboard:true,fargoPage:state.page}),"",location.pathname+location.search);}catch(e){}
-window.addEventListener("popstate",function(event){var notificationOpen=$("#notif-panel").classList.contains("open"),profileOpen=$("#profile-panel").classList.contains("open"),sidebarOpen=$("#dash-sidebar").classList.contains("open");if(notificationOpen||profileOpen||sidebarOpen){$("#notif-panel").classList.remove("open");$("#profile-panel").classList.remove("open");closeSidebar();return;}if(event.state&&event.state.fargoDashboard&&event.state.fargoPage){setPage(event.state.fargoPage,{fromPop:true});}});
+window.addEventListener("popstate",function(event){var notificationOpen=$("#notif-panel").classList.contains("open"),profileOpen=$("#profile-panel").classList.contains("open"),sidebarOpen=$("#dash-sidebar").classList.contains("open");if(notificationOpen||profileOpen||sidebarOpen){$("#notif-panel").classList.remove("open");$("#profile-panel").classList.remove("open");closeSidebar();try{history.pushState({fargoDashboard:true,fargoPage:state.page},"",location.pathname+location.search);}catch(e){}return;}if(event.state&&event.state.fargoDashboard&&event.state.fargoPage){setPage(event.state.fargoPage,{fromPop:true});}});
 window.addEventListener("pageshow",function(event){if(event.persisted){var saved=history.state;if(saved&&saved.fargoDashboard&&saved.fargoPage&&saved.fargoPage!==state.page)setPage(saved.fargoPage,{fromPop:true});}});
 loadAll();
 async function submitLoanApplication(e) {
