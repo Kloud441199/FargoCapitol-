@@ -2603,7 +2603,10 @@ def read_signup():
 @app.get("/dashboard.html")
 @app.head("/dashboard.html")
 def read_dashboard():
-    return FileResponse("dashboard.html")
+    return FileResponse(
+        "dashboard.html",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache", "Expires": "0"}
+    )
 
 @app.get("/admin.html")
 @app.head("/admin.html")
