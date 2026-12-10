@@ -1704,6 +1704,23 @@ async def get_portfolio(user: dict = Depends(get_current_user), db: Session = De
     total_unrealized_pl = round(
         sum(item["unrealized_pl"] for item in stock_positions + crypto_positions), 2
     )
+    # Separate unrealized trading gains/losses from plan yields actually credited
+    # by the reserve-backed daily-yield scheduler. Do not project unapproved ROI.
+    position_profit = sum(
+        (Decimal(str(item["unrealized_pl"])) for item in stock_positions + crypto_positions
+         if Decimal(str(item["unrealized_pl"])) > 0), Decimal("0.00")
+    )
+    position_loss = sum(
+        (-Decimal(str(item["unrealized_pl"])) for item in stock_positions + crypto_positions
+         if Decimal(str(item["unrealized_pl"])) < 0), Decimal("0.00")
+    )
+    credited_plan_profit = db.query(func.coalesce(func.sum(DailyYieldTransaction.amount), 0)).filter(
+        DailyYieldTransaction.user_id == user["id"],
+        DailyYieldTransaction.type == "daily_yield",
+        DailyYieldTransaction.status == "completed"
+    ).scalar()
+    total_profit = (position_profit + Decimal(str(credited_plan_profit or 0))).quantize(Decimal("0.01"))
+    total_loss = position_loss.quantize(Decimal("0.01"))
     return {
         "account": {
             "available_balance": round(account_balance, 2),
@@ -1730,6 +1747,8 @@ async def get_portfolio(user: dict = Depends(get_current_user), db: Session = De
         "stock_holdings": stock_positions,
         "crypto_positions": crypto_positions,
         "unrealized_pl": total_unrealized_pl,
+        "total_profit": float(total_profit),
+        "total_loss": float(total_loss),
     }
 
 
