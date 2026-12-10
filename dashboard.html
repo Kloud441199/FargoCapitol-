@@ -948,10 +948,10 @@ function renderAffiliate(){
   return '<div class="affiliate-branch"><article class="affiliate-node '+(level===0?'affiliate-root-node':'')+'"><div class="affiliate-node-top"><span class="affiliate-node-level">'+(level===0?'YOU':'LEVEL '+level)+'</span><span class="affiliate-node-status">'+esc(node.status||"Registered")+'</span></div><strong class="affiliate-node-name">'+esc(node.username||"Member")+'</strong><div class="affiliate-node-metrics"><span><small>Total deposited</small><b>'+money(node.total_deposited||0)+'</b></span></div></article>'+childMarkup+'</div>';
  }
  function paint(data){
-  root.children=Array.isArray(data.tree)?data.tree:[];
+  root.children=Array.isArray(data.tree)?data.tree:[];root.total_deposited=Number(data.root_total_deposited||0);
   $("#affiliate-total-earnings").textContent=money(data.total_earnings||0);
   $("#affiliate-member-count").textContent=Number(data.member_count||0)+" members";
-  $("#affiliate-tree-visual").innerHTML=nodeMarkup({username:root.username,status:"Your account",total_deposited:0,children:root.children},0);
+  $("#affiliate-tree-visual").innerHTML=nodeMarkup({username:root.username,status:"Your account",total_deposited:root.total_deposited,children:root.children},0);
  }
  req("/affiliate/tree").then(paint).catch(function(error){
   $("#affiliate-member-count").textContent="Network unavailable";
