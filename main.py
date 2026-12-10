@@ -1085,6 +1085,57 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/affiliate/tree")
+def get_affiliate_tree(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Return the signed-in user's referral network through three levels."""
+    root_id = int(user["id"])
+    level1 = db.query(User).filter(User.referred_by_id == root_id).order_by(User.created_at.asc(), User.id.asc()).all()
+    all_ids = [root_id]
+    level_groups = [level1]
+    for _ in range(2):
+        parent_ids = [member.id for group in level_groups[-1:] for member in group]
+        if not parent_ids:
+            level_groups.append([])
+            continue
+        children = db.query(User).filter(User.referred_by_id.in_(parent_ids)).order_by(User.created_at.asc(), User.id.asc()).all()
+        level_groups.append(children)
+    for group in level_groups:
+        all_ids.extend(member.id for member in group)
+    deposits = dict(
+        db.query(DepositSubmission.user_id, func.coalesce(func.sum(DepositSubmission.amount_usd), 0))
+        .filter(DepositSubmission.user_id.in_(all_ids), DepositSubmission.status == "approved")
+        .group_by(DepositSubmission.user_id).all()
+    ) if all_ids else {}
+    earnings = dict(
+        db.query(ReferralTransaction.referrer_user_id, func.coalesce(func.sum(ReferralTransaction.amount), 0))
+        .filter(ReferralTransaction.referrer_user_id.in_(all_ids))
+        .group_by(ReferralTransaction.referrer_user_id).all()
+    ) if all_ids else {}
+    children_by_parent = {}
+    for group in level_groups:
+        for member in group:
+            children_by_parent.setdefault(member.referred_by_id, []).append(member)
+
+    def serialize(member, depth):
+        return {
+            "id": member.id,
+            "username": member.username or member.full_name or "Member",
+            "status": "Registered",
+            "total_deposited": float(deposits.get(member.id, 0) or 0),
+            "earnings": float(earnings.get(member.id, 0) or 0),
+            "level": depth,
+            "children": [serialize(child, depth + 1) for child in children_by_parent.get(member.id, [])] if depth < 3 else []
+        }
+
+    tree = [serialize(member, 1) for member in children_by_parent.get(root_id, [])]
+    total_earnings = float(earnings.get(root_id, 0) or 0)
+    return {
+        "tree": tree,
+        "member_count": len(all_ids) - 1,
+        "total_earnings": total_earnings,
+    }
+
+
 @app.post("/api/stocks/trade", status_code=201)
 async def submit_stock_trade(payload: StockTradeInput,
                              user: dict = Depends(get_current_user),
