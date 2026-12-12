@@ -24,6 +24,7 @@ import os
 import secrets
 import string
 import smtplib
+import logging
 import hashlib
 import hmac
 from email.message import EmailMessage
@@ -802,7 +803,19 @@ def forgot_password(payload: ForgotPasswordInput, request: Request, db: Session 
     db.commit()
     try:
         send_password_reset_email(account.email, code)
-    except Exception:
+    except Exception as exc:
+        # Log SMTP diagnostics without exposing credentials or reset codes.
+        error_detail = str(getattr(exc, "smtp_error", "") or exc)
+        sender = os.getenv("GMAIL_SENDER", "FargoCapitol@gmail.com").strip()
+        app_password = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "")
+        for secret in (app_password, sender):
+            if secret:
+                error_detail = error_detail.replace(secret, "[REDACTED]")
+        logging.getLogger("fargo.password_reset").error(
+            "Password reset email delivery failed (%s): %s",
+            type(exc).__name__,
+            error_detail[:300]
+        )
         db.delete(reset)
         db.commit()
         raise HTTPException(status_code=503, detail="Email delivery is not configured or is temporarily unavailable. Please try again later.")
