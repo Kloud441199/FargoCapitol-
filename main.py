@@ -23,6 +23,8 @@ import urllib.parse
 import os
 import secrets
 import string
+from google.oauth2 import id_token as google_id_token
+from google.auth.transport.requests import Request as GoogleAuthRequest
 
 # --- 1. SETUP DATABASE ---
 # DATABASE_URL must be configured in the hosting provider's environment.
@@ -50,6 +52,7 @@ class User(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True)
+    google_sub = Column(String(255), unique=True, index=True, nullable=True)
     username = Column(String, index=True)
     full_name = Column(String)
     hashed_password = Column(String)
@@ -423,6 +426,12 @@ with engine.begin() as connection:
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'USD'"
     )
     connection.exec_driver_sql(
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub VARCHAR(255)"
+    )
+    connection.exec_driver_sql(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL"
+    )
+    connection.exec_driver_sql(
         """
         DO $referral_codes$
         DECLARE
@@ -489,6 +498,13 @@ class UserSignup(BaseModel):
 class UserLogin(BaseModel):
     identifier: str
     password: str
+
+
+class GoogleOAuthInput(BaseModel):
+    id_token: str = Field(..., min_length=20, max_length=8192)
+    country: str | None = Field(None, min_length=2, max_length=100)
+    currency: str | None = Field(None, min_length=3, max_length=3)
+    referral_code_input: str | None = Field(None, min_length=7, max_length=7)
 
 
 class WalletLinkInput(BaseModel):
@@ -821,8 +837,8 @@ def login(user: UserLogin, request: Request, db: Session = Depends(get_db)):
             func.lower(User.username) == identifier
         )
     ).first()
-    if not db_user or not verify_password(user.password, db_user.hashed_password):
-        raise HTTPException(status_code=401, detail="Invalid email/username or password")
+    if not db_user or not db_user.hashed_password or not verify_password(user.password, db_user.hashed_password):
+        raise HTTPException(status_code=401, detail="Invalid email/username or password. If you registered with Google, use Google sign-in.")
 
     login_ip = get_login_ip(request)
     location = lookup_ip_location(login_ip)
@@ -849,6 +865,135 @@ def login(user: UserLogin, request: Request, db: Session = Depends(get_db)):
             "full_name": db_user.full_name,
             "role": db_user.role,
             "cash_balance": db_user.balance
+        }
+    }
+
+
+@app.post("/api/auth/oauth/google")
+def google_oauth(payload: GoogleOAuthInput, request: Request, db: Session = Depends(get_db)):
+    google_client_id = os.getenv("GOOGLE_CLIENT_ID")
+    if not google_client_id:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured on the server.")
+
+    try:
+        identity = google_id_token.verify_oauth2_token(
+            payload.id_token, GoogleAuthRequest(), google_client_id
+        )
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google credential is invalid or expired.")
+
+    if identity.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+        raise HTTPException(status_code=401, detail="Google credential issuer is invalid.")
+    if not identity.get("email_verified"):
+        raise HTTPException(status_code=401, detail="Verify your Google email before continuing.")
+
+    google_sub = str(identity.get("sub") or "").strip()
+    email = str(identity.get("email") or "").strip().lower()
+    full_name = str(identity.get("name") or "").strip() or email.split("@")[0]
+    if not google_sub or not email or "@" not in email:
+        raise HTTPException(status_code=401, detail="Google did not provide a verified account identity.")
+
+    created = False
+    account = db.query(User).filter(User.google_sub == google_sub).first()
+
+    if not account:
+        account = db.query(User).filter(func.lower(User.email) == email).first()
+
+    if account:
+        if account.google_sub and account.google_sub != google_sub:
+            raise HTTPException(status_code=409, detail="This email is already linked to a different Google account.")
+        if not account.google_sub:
+            domain = email.rsplit("@", 1)[-1]
+            google_controls_email = domain == "gmail.com" or bool(identity.get("hd"))
+            if not google_controls_email:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Sign in with your password first before linking this Google account."
+                )
+            account.google_sub = google_sub
+            db.commit()
+            db.refresh(account)
+    else:
+        country = (payload.country or "").strip()
+        currency = (payload.currency or "").strip().upper()
+        supported_currencies = {"USD", "CNY", "EUR", "JPY", "INR", "GBP", "RUB", "CAD", "BRL", "MXN", "KRW", "AUD"}
+        if len(country) < 2:
+            raise HTTPException(status_code=400, detail="Select your country on the sign-up page before continuing with Google.")
+        if currency not in supported_currencies:
+            raise HTTPException(status_code=400, detail="Select a supported preferred currency before continuing with Google.")
+
+        referral_input = (payload.referral_code_input or "").strip().upper()
+        referrer = None
+        if referral_input:
+            if len(referral_input) != 7 or not referral_input.isalnum() or not any(ch.isalpha() for ch in referral_input) or not any(ch.isdigit() for ch in referral_input):
+                raise HTTPException(status_code=400, detail="Enter a valid 7-character referral code containing letters and numbers.")
+            referrer = db.query(User).filter(
+                func.upper(User.referral_code) == referral_input
+            ).with_for_update().first()
+            if not referrer:
+                raise HTTPException(status_code=400, detail="That referral code was not found.")
+
+        base_username = "".join(ch for ch in email.split("@")[0].lower() if ch.isalnum() or ch in "_-")[:18] or "member"
+        username = base_username
+        while db.query(User.id).filter(func.lower(User.username) == username.lower()).first():
+            username = (base_username[:14] + secrets.token_hex(2))
+        try:
+            account = User(
+                email=email,
+                username=username,
+                full_name=full_name[:160],
+                hashed_password=None,
+                google_sub=google_sub,
+                country=country,
+                currency=currency,
+                referral_code=generate_referral_code(db),
+                referred_by_id=referrer.id if referrer else None,
+                referral_bonus_paid=False,
+                role="user"
+            )
+            db.add(account)
+            db.flush()
+            if referrer:
+                credit_referrer_bonus(db, account, "signup")
+            db.commit()
+            db.refresh(account)
+            created = True
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="An account with this email or Google identity already exists. Please sign in.")
+
+    login_ip = get_login_ip(request)
+    location = lookup_ip_location(login_ip)
+    account.last_login_ip = str(login_ip) if login_ip else None
+    account.last_login_city = location.get("city")
+    account.last_login_region = location.get("region")
+    account.last_login_country = location.get("country")
+    account.last_login_ip_latitude = location.get("latitude")
+    account.last_login_ip_longitude = location.get("longitude")
+    account.last_login_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(account)
+
+    token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    token = jwt.encode(
+        {"sub": account.email, "role": account.role, "exp": token_expires_at},
+        SECRET_KEY,
+        algorithm=ALGORITHM
+    )
+    return {
+        "token": token,
+        "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        "created": created,
+        "user": {
+            "id": account.id,
+            "email": account.email,
+            "username": account.username,
+            "full_name": account.full_name,
+            "country": account.country,
+            "currency": account.currency,
+            "referral_code": account.referral_code,
+            "role": account.role,
+            "cash_balance": account.balance
         }
     }
 
