@@ -8,3 +8,5 @@ pydantic
 psycopg[binary]
 python-multipart
 APScheduler==3.11.0
+google-auth==2.63.1
+
