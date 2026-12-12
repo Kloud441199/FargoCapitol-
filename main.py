@@ -23,6 +23,10 @@ import urllib.parse
 import os
 import secrets
 import string
+import smtplib
+import hashlib
+import hmac
+from email.message import EmailMessage
 from google.oauth2 import id_token as google_id_token
 from google.auth.transport.requests import Request as GoogleAuthRequest
 
@@ -71,6 +75,20 @@ class User(Base):
     last_login_ip_longitude = Column(Float)
     last_login_at = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=True)
+
+
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+    id = Column(BigInteger, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    code_hash = Column(String(64), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    reset_token_hash = Column(String(64), nullable=True, index=True)
+    reset_token_expires_at = Column(DateTime(timezone=True), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    consumed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class UserBalanceAudit(Base):
@@ -500,6 +518,19 @@ class UserLogin(BaseModel):
     password: str
 
 
+class ForgotPasswordInput(BaseModel):
+    email: str = Field(..., min_length=5, max_length=254)
+
+class VerifyResetCodeInput(BaseModel):
+    email: str = Field(..., min_length=5, max_length=254)
+    code: str = Field(..., pattern=r"^\d{6}$")
+
+class ResetPasswordInput(BaseModel):
+    reset_token: str = Field(..., min_length=32, max_length=256)
+    password: str = Field(..., min_length=10, max_length=72)
+    confirm_password: str = Field(..., min_length=10, max_length=72)
+
+
 class GoogleOAuthInput(BaseModel):
     id_token: str = Field(..., min_length=20, max_length=8192)
     mode: str = Field("signin", pattern="^(signin|signup)$")
@@ -702,6 +733,137 @@ def verify_turnstile(token: str):
         raise HTTPException(status_code=503, detail="Human verification service is temporarily unavailable.") from exc
     if not result.get("success"):
         raise HTTPException(status_code=400, detail="Human verification failed. Please try again.")
+
+
+def password_reset_digest(value: str) -> str:
+    return hmac.new(SECRET_KEY.encode("utf-8"), value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def mask_email_address(email: str) -> str:
+    local, _, domain = email.partition("@")
+    if not domain:
+        return "your email address"
+    visible = local[:1] if local else ""
+    return visible + "***@" + domain
+
+
+def send_password_reset_email(recipient: str, code: str):
+    sender = os.getenv("GMAIL_SENDER", "FargoCapitol@gmail.com").strip()
+    app_password = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "")
+    if not app_password:
+        raise RuntimeError("GMAIL_APP_PASSWORD is not configured")
+    message = EmailMessage()
+    message["Subject"] = "Your Fargo Capitol password reset code"
+    message["From"] = sender
+    message["To"] = recipient
+    message.set_content(
+        "We received a request to reset your Fargo Capitol password.\n\n"
+        f"Your verification code is: {code}\n\n"
+        "This code expires in 10 minutes and can only be used once. "
+        "If you did not request this, you can ignore this email.\n\n"
+        "Fargo Capitol Support"
+    )
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as smtp:
+        smtp.ehlo()
+        smtp.starttls()
+        smtp.ehlo()
+        smtp.login(sender, app_password)
+        smtp.send_message(message)
+
+
+@app.post("/api/auth/forgot-password")
+def forgot_password(payload: ForgotPasswordInput, request: Request, db: Session = Depends(get_db)):
+    email = payload.email.strip().lower()
+    generic = {"message": "If an account exists for that email, a reset code will be sent.", "email_masked": mask_email_address(email)}
+    account = db.query(User).filter(func.lower(User.email) == email).first()
+    if not account:
+        return generic
+
+    now = datetime.now(timezone.utc)
+    recent = db.query(PasswordReset).filter(
+        PasswordReset.user_id == account.id,
+        PasswordReset.created_at >= now - timedelta(hours=1)
+    ).count()
+    latest = db.query(PasswordReset).filter(
+        PasswordReset.user_id == account.id,
+        PasswordReset.consumed_at.is_(None)
+    ).order_by(PasswordReset.created_at.desc()).first()
+    if recent >= 3 or (latest and latest.created_at and latest.created_at > now - timedelta(seconds=60)):
+        return generic
+
+    code = f"{secrets.randbelow(1000000):06d}"
+    reset = PasswordReset(
+        user_id=account.id,
+        code_hash=password_reset_digest(code),
+        expires_at=now + timedelta(minutes=10),
+        attempts=0
+    )
+    db.add(reset)
+    db.commit()
+    try:
+        send_password_reset_email(account.email, code)
+    except Exception:
+        db.delete(reset)
+        db.commit()
+        raise HTTPException(status_code=503, detail="Email delivery is not configured or is temporarily unavailable. Please try again later.")
+    return generic
+
+
+@app.post("/api/auth/verify-reset-code")
+def verify_password_reset_code(payload: VerifyResetCodeInput, db: Session = Depends(get_db)):
+    email = payload.email.strip().lower()
+    account = db.query(User).filter(func.lower(User.email) == email).first()
+    now = datetime.now(timezone.utc)
+    reset = db.query(PasswordReset).filter(
+        PasswordReset.user_id == (account.id if account else -1),
+        PasswordReset.consumed_at.is_(None),
+        PasswordReset.expires_at > now
+    ).order_by(PasswordReset.created_at.desc()).first()
+    if not reset or reset.attempts >= 5:
+        raise HTTPException(status_code=400, detail="The code is invalid or expired. Request a new code.")
+    supplied_hash = password_reset_digest(payload.code)
+    if not hmac.compare_digest(reset.code_hash, supplied_hash):
+        reset.attempts += 1
+        db.commit()
+        raise HTTPException(status_code=400, detail="The code is invalid or expired. Request a new code.")
+
+    reset_token = secrets.token_urlsafe(40)
+    reset.reset_token_hash = password_reset_digest(reset_token)
+    reset.reset_token_expires_at = now + timedelta(minutes=15)
+    reset.verified_at = now
+    db.commit()
+    return {"reset_token": reset_token, "message": "Code verified. You can now choose a new password."}
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(payload: ResetPasswordInput, db: Session = Depends(get_db)):
+    if payload.password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Passwords do not match.")
+    if len(payload.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=400, detail="Password must be 72 bytes or fewer.")
+    token_hash = password_reset_digest(payload.reset_token)
+    now = datetime.now(timezone.utc)
+    reset = db.query(PasswordReset).filter(
+        PasswordReset.reset_token_hash == token_hash,
+        PasswordReset.verified_at.is_not(None),
+        PasswordReset.reset_token_expires_at > now,
+        PasswordReset.consumed_at.is_(None)
+    ).with_for_update().first()
+    if not reset:
+        raise HTTPException(status_code=400, detail="This password reset session is invalid or expired. Request a new code.")
+    account = db.query(User).filter(User.id == reset.user_id).with_for_update().first()
+    if not account:
+        raise HTTPException(status_code=400, detail="This account could not be found.")
+    account.hashed_password = get_password_hash(payload.password)
+    reset.consumed_at = now
+    reset.reset_token_hash = None
+    db.query(PasswordReset).filter(
+        PasswordReset.user_id == account.id,
+        PasswordReset.id != reset.id,
+        PasswordReset.consumed_at.is_(None)
+    ).update({PasswordReset.consumed_at: now}, synchronize_session=False)
+    db.commit()
+    return {"success": True, "message": "Your password has been reset. You can now sign in with your new password."}
 
 
 @app.post("/api/auth/signup")
