@@ -600,7 +600,7 @@ document.getElementById("fp-form-email").addEventListener("submit", async functi
       body: JSON.stringify({ email: email }),
     });
     var data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Could not send code");
+    if (!res.ok) throw new Error(data.error || data.detail || "Could not send code");
 
     forgotState.email = email;
     document.getElementById("fp-sent-to").textContent = data.email_masked || email;
@@ -664,7 +664,7 @@ document.getElementById("fp-btn-verify").addEventListener("click", async functio
       body: JSON.stringify({ email: forgotState.email, code: code }),
     });
     var data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Verification failed");
+    if (!res.ok) throw new Error(data.error || data.detail || "Verification failed");
 
     forgotState.resetToken = data.reset_token;
     showForgot("fp-step-password");
@@ -689,7 +689,7 @@ document.getElementById("fp-btn-resend").addEventListener("click", async functio
       body: JSON.stringify({ email: forgotState.email }),
     });
     var data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Could not resend");
+    if (!res.ok) throw new Error(data.error || data.detail || "Could not resend");
     clearCodeBoxes();
     if (codeBoxes[0]) codeBoxes[0].focus();
   } catch (err) {
@@ -732,7 +732,7 @@ document.getElementById("fp-form-password").addEventListener("submit", async fun
       }),
     });
     var data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Could not reset password");
+    if (!res.ok) throw new Error(data.error || data.detail || "Could not reset password");
     showForgot("fp-step-done");
   } catch (err) {
     showErr("fp-err-password", err.message);
@@ -869,7 +869,7 @@ function initGoogleSignIn() {
           body: JSON.stringify({ id_token: response.credential }),
         });
         var data = await res.json();
-        if (!res.ok) throw new Error(data.detail || data.error || "Google sign-in failed");
+        if (!res.ok) throw new Error(data.detail || data.error || data.detail || "Google sign-in failed");
         handleOAuthSuccess(data);
       } catch (err) {
         showLoginError(err.message);
@@ -920,7 +920,7 @@ document.getElementById("apple-form").addEventListener("submit", async function 
       body: JSON.stringify({ email: email, password: password }),
     });
     var data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Sign-in failed");
+    if (!res.ok) throw new Error(data.error || data.detail || "Sign-in failed");
 
     showPanelById("panel-apple-done");
 
