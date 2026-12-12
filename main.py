@@ -506,6 +506,7 @@ class GoogleOAuthInput(BaseModel):
     country: str | None = Field(None, min_length=2, max_length=100)
     currency: str | None = Field(None, min_length=3, max_length=3)
     referral_code_input: str | None = Field(None, min_length=7, max_length=7)
+    turnstile_token: str | None = Field(None, max_length=4096)
 
 
 class WalletLinkInput(BaseModel):
@@ -917,6 +918,9 @@ def google_oauth(payload: GoogleOAuthInput, request: Request, db: Session = Depe
     else:
         if payload.mode != "signup":
             raise HTTPException(status_code=404, detail="No Fargo Capitol account is linked to this Google account. Create an account using Google from the sign-up page.")
+        if not payload.turnstile_token:
+            raise HTTPException(status_code=400, detail="Complete the human verification before creating your account.")
+        verify_turnstile(payload.turnstile_token)
         country = (payload.country or "").strip()
         currency = (payload.currency or "").strip().upper()
         supported_currencies = {"USD", "CNY", "EUR", "JPY", "INR", "GBP", "RUB", "CAD", "BRL", "MXN", "KRW", "AUD"}
