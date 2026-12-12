@@ -502,6 +502,7 @@ class UserLogin(BaseModel):
 
 class GoogleOAuthInput(BaseModel):
     id_token: str = Field(..., min_length=20, max_length=8192)
+    mode: str = Field("signin", pattern="^(signin|signup)$")
     country: str | None = Field(None, min_length=2, max_length=100)
     currency: str | None = Field(None, min_length=3, max_length=3)
     referral_code_input: str | None = Field(None, min_length=7, max_length=7)
@@ -914,6 +915,8 @@ def google_oauth(payload: GoogleOAuthInput, request: Request, db: Session = Depe
             db.commit()
             db.refresh(account)
     else:
+        if payload.mode != "signup":
+            raise HTTPException(status_code=404, detail="No Fargo Capitol account is linked to this Google account. Create an account using Google from the sign-up page.")
         country = (payload.country or "").strip()
         currency = (payload.currency or "").strip().upper()
         supported_currencies = {"USD", "CNY", "EUR", "JPY", "INR", "GBP", "RUB", "CAD", "BRL", "MXN", "KRW", "AUD"}
