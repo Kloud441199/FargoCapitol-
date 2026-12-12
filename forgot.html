@@ -247,7 +247,7 @@
         body: JSON.stringify({ email: email }),
       });
       var data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not send code");
+      if (!res.ok) throw new Error(data.error || data.detail || "Could not send code");
 
       state.email = email;
       document.getElementById("sent-to").textContent = data.email_masked || email;
@@ -308,7 +308,7 @@
         body: JSON.stringify({ email: state.email, code: code }),
       });
       var data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Verification failed");
+      if (!res.ok) throw new Error(data.error || data.detail || "Verification failed");
 
       state.resetToken = data.reset_token;
       show("step-password");
@@ -368,7 +368,7 @@
         }),
       });
       var data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not reset password");
+      if (!res.ok) throw new Error(data.error || data.detail || "Could not reset password");
       show("step-done");
     } catch (err) {
       showErr("err-password", err.message);
