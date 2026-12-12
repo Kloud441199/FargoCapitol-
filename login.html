@@ -869,7 +869,7 @@ function initGoogleSignIn() {
           body: JSON.stringify({ id_token: response.credential }),
         });
         var data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Google sign-in failed");
+        if (!res.ok) throw new Error(data.detail || data.error || "Google sign-in failed");
         handleOAuthSuccess(data);
       } catch (err) {
         showLoginError(err.message);
